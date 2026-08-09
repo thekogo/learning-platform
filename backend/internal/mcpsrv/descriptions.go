@@ -1,0 +1,186 @@
+package mcpsrv
+
+// Tool descriptions.
+//
+// These matter more than the web UI. The website is read by a Learner who can
+// see the form in front of them; these strings are the whole of what an Agent
+// knows about the platform before it calls anything. Every content rule the
+// server enforces is stated here as well, because a rule an Agent only meets
+// as a rejection costs a round trip and sometimes a retry loop.
+
+const serverInstructions = `This is the Learner's study tracker. You author study material into it and
+read the Learner's progress back out, so that the next thing you author is
+informed by what they actually understood.
+
+The platform stores and marks; it never generates. Everything here was written
+by you or by another Agent this Learner runs.
+
+Shape of the data:
+
+  Roadmap    one learning goal, made of Milestones in a suggested order that is
+             never enforced. The Learner may study in any order.
+  Milestone  one sitting's worth of study. Carries its own material, cites at
+             least one Reference, and owns at most one Quiz.
+  Reference  an outside source the Milestone points at. Required, always.
+  Quiz       questions with fixed answers, so the platform can mark them the
+             moment the Learner submits, without you in the loop.
+  Attempt    one occasion of the Learner sitting a Quiz. Kept forever.
+  Confidence the Learner's own 1-5 rating of a Milestone. Self-reported; never
+             infer it and never write it.
+
+A normal session: call list_roadmaps to orient, get_progress on whatever the
+Learner is working through, get_attempt_detail only where marks or Confidence
+are low, and then revise with update_milestone or update_quiz. Author a new
+Roadmap with create_roadmap only when the Learner wants a new goal.
+
+Two rules worth knowing before your first write:
+
+  * Every Milestone must cite at least one Reference. This is the platform's
+    only defence against invented material and it is never relaxed.
+  * Every write tool accepts client_request_id. Send a fresh one per distinct
+    write and reuse it when retrying, and a timed-out call cannot become two
+    Roadmaps.`
+
+const idempotencyNote = `
+
+Idempotency: pass client_request_id, an id you generate for this write. If the
+call times out, retry with the same value and you will get the original
+response back rather than writing twice. Use a fresh value for every distinct
+write.`
+
+const descListRoadmaps = `List this Learner's Roadmaps with a progress summary for each: milestone
+count, how many are done, how many are in progress, and when they last touched
+it.
+
+This is the orientation call. Start here — you need a roadmap_id before almost
+anything else, and the summary tells you which Roadmap is worth reading in
+detail. Deleted Roadmaps are not listed and cannot be edited.
+
+Returns titles, ids and counts only. For per-Milestone detail call get_progress.`
+
+const descCreateRoadmap = `Create a whole Roadmap in one atomic call: the Roadmap, all of its Milestones,
+each Milestone's References, and any Quizzes. You already hold the whole plan
+when you call this, so there is no partial mode — either all of it is stored or
+none of it is.
+
+Content rules, all enforced server-side. A submission that breaks one is
+rejected whole, with a message naming the offending item:
+
+  * 3 to 30 Milestones. Fewer is not a plan; more should be two Roadmaps.
+    This floor applies only here, at creation — once the Roadmap exists,
+    delete_milestone may take it down to one.
+  * Every Milestone must cite at least one Reference — an absolute http or
+    https URL of a source you actually used. This rule exists to keep material
+    anchored to something the platform did not invent, and it is never relaxed.
+  * A Milestone body is at most 20 KB of Markdown. Longer belongs in a
+    Reference or in a second Milestone.
+  * A Quiz is optional, but if present it needs at least 3 questions.
+  * A multiple_choice question needs at least 3 choices with exactly one
+    is_correct. The platform marks without you, so the key must be unambiguous.
+  * A short_answer question needs at least one accepted_answers entry. Answers
+    are compared trimmed and case-insensitively, so list every spelling you
+    would accept.
+
+Milestone order is a suggestion the Learner is free to ignore. Order the list
+the way you would teach it anyway.
+
+If a Roadmap with the same title was created by this Learner moments ago, the
+call is treated as a retry and the existing Roadmap is returned with
+deduplicated: true, rather than creating a second one.` + idempotencyNote
+
+const descUpdateRoadmap = `Change a Roadmap's title or goal. Both are optional; omit one to leave it as it
+is. To change Milestones use add_milestone, update_milestone, delete_milestone
+or reorder_milestones.` + idempotencyNote
+
+const descAddMilestone = `Add one Milestone to an existing Roadmap. Use this rather than recreating the
+Roadmap: the Learner's progress and Attempts are attached to the Milestones
+that already exist, and replacing them throws that away.
+
+The new Milestone must cite at least one Reference, and the Roadmap may not
+exceed 30 Milestones. Body is at most 20 KB.
+
+Omit position to append. Give position to insert at that 1-based place; the
+Milestones after it shift down.
+
+If a Milestone with the same title was added to this Roadmap moments ago, the
+call is treated as a retry and the existing Milestone is returned with
+deduplicated: true.` + idempotencyNote
+
+const descUpdateMilestone = `Revise one Milestone. Every field is optional — send only what changes, so
+fixing a title does not cost 20 KB of resent body.
+
+This is the tool to reach for after reading get_progress and
+get_attempt_detail: rewrite the material where the Learner scored badly or
+reported low Confidence, and leave the rest alone.
+
+If you send references, they replace the Milestone's whole list of References,
+and the new list must still cite at least one — the rule holds on every write,
+not only on create. Omit references entirely to keep the existing ones.
+Progress, Confidence and Attempts survive an update untouched.` + idempotencyNote
+
+const descDeleteMilestone = `Remove one Milestone from a Roadmap. The remaining Milestones are renumbered so
+the suggested order stays contiguous.
+
+The Roadmap must keep at least one Milestone. The 3-Milestone minimum applies
+only when a Roadmap is created, so a Roadmap born with 3 can still be pruned;
+if the Learner is finished with the goal entirely, they delete the Roadmap on
+the website rather than you emptying it.
+
+Past Attempts at this Milestone's Quiz are kept — a deleted Milestone does not
+erase the record of what the Learner got wrong. The Learner's progress on it
+does go, because it described something that no longer exists.` + idempotencyNote
+
+const descReorderMilestones = `Set a new suggested order for a Roadmap's Milestones, in one transaction.
+
+milestone_ids must list exactly the Milestones of the Roadmap, once each, in
+the order you want. A partial list is rejected. The order is a suggestion; the
+Learner is never gated on it.` + idempotencyNote
+
+const descAttachQuiz = `Give a Milestone its first Quiz. A Milestone owns at most one, so if it already
+has one this fails and you should call update_quiz instead.
+
+The platform marks Quizzes itself, immediately, without an Agent — which is why
+every question has a fixed answer:
+
+  * At least 3 questions.
+  * multiple_choice: at least 3 choices, exactly one with is_correct true.
+  * short_answer: at least one accepted_answers entry. Comparison is trimmed
+    and case-insensitive, so "Ownership" matches " ownership ". List every
+    spelling and synonym you would mark correct.
+  * explanation is optional and is shown to the Learner only after they submit.
+    Write it: it is the whole feedback loop for a wrong answer.
+
+Answer keys are never returned to the Learner before marking.` + idempotencyNote
+
+const descUpdateQuiz = `Replace a Milestone's Quiz wholesale. The Milestone must already have one;
+use attach_quiz if it does not.
+
+The old questions are removed, but Attempts already made against them survive
+in full: each stored answer keeps a copy of the prompt it was written against,
+so the history still reads correctly after a rewrite. Rewriting a Quiz because
+the Learner scored badly is expected and costs nothing.
+
+Same rules as attach_quiz: at least 3 questions; multiple_choice needs at least
+3 choices with exactly one correct; short_answer needs at least one accepted
+answer, matched trimmed and case-insensitively.` + idempotencyNote
+
+const descGetProgress = `Read the Learner's progress through one Roadmap, Milestone by Milestone:
+status, self-reported Confidence, latest mark, best mark, attempt count, and
+when they last sat the Quiz.
+
+This is deliberately small and cheap — call it freely. It is what tells you
+where to look: a Milestone marked done with Confidence 2, or a best mark of 1
+out of 5, is where your next revision belongs.
+
+It does not say which specific answers were wrong. For that, and only where
+this call says it is worth it, use get_attempt_detail.`
+
+const descGetAttemptDetail = `Read the per-question answers for one Milestone's Attempts: what the Learner
+wrote, and whether it was marked correct.
+
+This is the only way to see which specific answers were wrong, so fetch it for
+the Milestones where get_progress showed a low mark or low Confidence — not for
+every Milestone in the Roadmap.
+
+Attempts come back newest first. Each answer keeps the prompt as it read at the
+time, so an Attempt made before you rewrote the Quiz still makes sense.`

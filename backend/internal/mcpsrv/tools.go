@@ -1,0 +1,200 @@
+package mcpsrv
+
+import (
+	"context"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/thekogo/learning-platform/backend/internal/domain"
+	"github.com/thekogo/learning-platform/backend/internal/service"
+)
+
+// The tool inputs. Field descriptions travel to the Agent as the tool's JSON
+// schema, so they are written for it to read, not for us.
+
+type roadmapRef struct {
+	RoadmapID string `json:"roadmap_id" jsonschema:"Id of the Roadmap, from list_roadmaps."`
+}
+
+type emptyInput struct{}
+
+type createRoadmapInput struct {
+	ClientRequestID string                  `json:"client_request_id,omitempty" jsonschema:"An id you generate for this write. Retry with the same value after a timeout and the original response is returned instead of writing twice."`
+	Title           string                  `json:"title" jsonschema:"Short name for the goal, for example \"Rust ownership and borrowing\"."`
+	Goal            string                  `json:"goal,omitempty" jsonschema:"What the Learner will be able to do once they finish."`
+	Milestones      []domain.MilestoneInput `json:"milestones" jsonschema:"Between 3 and 30 Milestones, in the suggested study order. Each must cite at least one Reference."`
+}
+
+type updateRoadmapInput struct {
+	ClientRequestID string  `json:"client_request_id,omitempty" jsonschema:"An id you generate for this write. Retry with the same value after a timeout and the original response is returned instead of writing twice."`
+	RoadmapID       string  `json:"roadmap_id" jsonschema:"Id of the Roadmap to change."`
+	Title           *string `json:"title,omitempty" jsonschema:"New title. Omit to leave it as it is."`
+	Goal            *string `json:"goal,omitempty" jsonschema:"New goal. Omit to leave it as it is."`
+}
+
+type addMilestoneInput struct {
+	ClientRequestID string                `json:"client_request_id,omitempty" jsonschema:"An id you generate for this write. Retry with the same value after a timeout and the original response is returned instead of writing twice."`
+	RoadmapID       string                `json:"roadmap_id" jsonschema:"Id of the Roadmap to add to."`
+	Position        *int                  `json:"position,omitempty" jsonschema:"1-based place to insert at. Omit to append at the end."`
+	Milestone       domain.MilestoneInput `json:"milestone" jsonschema:"The Milestone. It must cite at least one Reference."`
+}
+
+type updateMilestoneInput struct {
+	ClientRequestID string                  `json:"client_request_id,omitempty" jsonschema:"An id you generate for this write. Retry with the same value after a timeout and the original response is returned instead of writing twice."`
+	RoadmapID       string                  `json:"roadmap_id" jsonschema:"Id of the Roadmap the Milestone belongs to."`
+	MilestoneID     string                  `json:"milestone_id" jsonschema:"Id of the Milestone to revise."`
+	Title           *string                 `json:"title,omitempty" jsonschema:"New title. Omit to leave it as it is."`
+	Body            *string                 `json:"body,omitempty" jsonschema:"New material, Markdown, at most 20 KB. Omit to leave it as it is."`
+	References      []domain.ReferenceInput `json:"references,omitempty" jsonschema:"Replaces the whole list of References; must still have at least one entry. Omit to keep the existing ones."`
+}
+
+type deleteMilestoneInput struct {
+	ClientRequestID string `json:"client_request_id,omitempty" jsonschema:"An id you generate for this write. Retry with the same value after a timeout and the original response is returned instead of writing twice."`
+	RoadmapID       string `json:"roadmap_id" jsonschema:"Id of the Roadmap the Milestone belongs to."`
+	MilestoneID     string `json:"milestone_id" jsonschema:"Id of the Milestone to remove."`
+}
+
+type reorderMilestonesInput struct {
+	ClientRequestID string   `json:"client_request_id,omitempty" jsonschema:"An id you generate for this write. Retry with the same value after a timeout and the original response is returned instead of writing twice."`
+	RoadmapID       string   `json:"roadmap_id" jsonschema:"Id of the Roadmap to reorder."`
+	MilestoneIDs    []string `json:"milestone_ids" jsonschema:"Every Milestone of the Roadmap, once each, in the new suggested order."`
+}
+
+type quizInput struct {
+	ClientRequestID string           `json:"client_request_id,omitempty" jsonschema:"An id you generate for this write. Retry with the same value after a timeout and the original response is returned instead of writing twice."`
+	RoadmapID       string           `json:"roadmap_id" jsonschema:"Id of the Roadmap the Milestone belongs to."`
+	MilestoneID     string           `json:"milestone_id" jsonschema:"Id of the Milestone the Quiz belongs to."`
+	Quiz            domain.QuizInput `json:"quiz" jsonschema:"The Quiz: at least 3 questions with fixed answers."`
+}
+
+type attemptDetailInput struct {
+	RoadmapID   string `json:"roadmap_id" jsonschema:"Id of the Roadmap the Milestone belongs to."`
+	MilestoneID string `json:"milestone_id" jsonschema:"Id of the Milestone whose Attempts you want."`
+	Limit       int    `json:"limit,omitempty" jsonschema:"How many Attempts to return, newest first. Defaults to 20."`
+}
+
+// A roadmapList is what list_roadmaps answers with.
+type roadmapList struct {
+	Roadmaps []service.RoadmapSummary `json:"roadmaps"`
+}
+
+// addTools registers every tool on a server bound to one Learner.
+//
+// The handlers close over learnerID rather than reading it from the request:
+// the credential was resolved once, by internal/identity, before this server
+// was built, and there is no second place a tool could get a different answer.
+func (s *Server) addTools(srv *mcp.Server, learnerID string) {
+	mcp.AddTool(srv, &mcp.Tool{
+		Name:        service.ToolListRoadmaps,
+		Title:       "List Roadmaps",
+		Description: descListRoadmaps,
+		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, _ emptyInput) (*mcp.CallToolResult, roadmapList, error) {
+		items, err := s.svc.ListRoadmaps(ctx, learnerID)
+		if err != nil {
+			return nil, roadmapList{}, toolError(err)
+		}
+		if items == nil {
+			items = []service.RoadmapSummary{}
+		}
+		return nil, roadmapList{Roadmaps: items}, nil
+	})
+
+	mcp.AddTool(srv, &mcp.Tool{
+		Name:        service.ToolCreateRoadmap,
+		Title:       "Create a Roadmap",
+		Description: descCreateRoadmap,
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in createRoadmapInput) (*mcp.CallToolResult, service.RoadmapWritten, error) {
+		out, err := s.svc.CreateRoadmap(ctx, learnerID, in.ClientRequestID, domain.RoadmapInput{
+			Title: in.Title, Goal: in.Goal, Milestones: in.Milestones,
+		})
+		return nil, out, toolError(err)
+	})
+
+	mcp.AddTool(srv, &mcp.Tool{
+		Name:        service.ToolUpdateRoadmap,
+		Title:       "Update a Roadmap",
+		Description: descUpdateRoadmap,
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in updateRoadmapInput) (*mcp.CallToolResult, service.RoadmapWritten, error) {
+		out, err := s.svc.UpdateRoadmap(ctx, learnerID, in.ClientRequestID, in.RoadmapID, in.Title, in.Goal)
+		return nil, out, toolError(err)
+	})
+
+	mcp.AddTool(srv, &mcp.Tool{
+		Name:        service.ToolAddMilestone,
+		Title:       "Add a Milestone",
+		Description: descAddMilestone,
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in addMilestoneInput) (*mcp.CallToolResult, service.MilestoneWritten, error) {
+		out, err := s.svc.AddMilestone(ctx, learnerID, in.ClientRequestID, in.RoadmapID, in.Position, in.Milestone)
+		return nil, out, toolError(err)
+	})
+
+	mcp.AddTool(srv, &mcp.Tool{
+		Name:        service.ToolUpdateMilestone,
+		Title:       "Update a Milestone",
+		Description: descUpdateMilestone,
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in updateMilestoneInput) (*mcp.CallToolResult, service.MilestoneWritten, error) {
+		out, err := s.svc.UpdateMilestone(ctx, learnerID, in.ClientRequestID, in.RoadmapID, in.MilestoneID,
+			in.Title, in.Body, in.References, in.References != nil)
+		return nil, out, toolError(err)
+	})
+
+	mcp.AddTool(srv, &mcp.Tool{
+		Name:        service.ToolDeleteMilestone,
+		Title:       "Delete a Milestone",
+		Description: descDeleteMilestone,
+		Annotations: &mcp.ToolAnnotations{DestructiveHint: boolPtr(true)},
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in deleteMilestoneInput) (*mcp.CallToolResult, service.MilestoneDeleted, error) {
+		out, err := s.svc.DeleteMilestone(ctx, learnerID, in.ClientRequestID, in.RoadmapID, in.MilestoneID)
+		return nil, out, toolError(err)
+	})
+
+	mcp.AddTool(srv, &mcp.Tool{
+		Name:        service.ToolReorderMilestones,
+		Title:       "Reorder Milestones",
+		Description: descReorderMilestones,
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in reorderMilestonesInput) (*mcp.CallToolResult, service.MilestonesReordered, error) {
+		out, err := s.svc.ReorderMilestones(ctx, learnerID, in.ClientRequestID, in.RoadmapID, in.MilestoneIDs)
+		return nil, out, toolError(err)
+	})
+
+	mcp.AddTool(srv, &mcp.Tool{
+		Name:        service.ToolAttachQuiz,
+		Title:       "Attach a Quiz",
+		Description: descAttachQuiz,
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in quizInput) (*mcp.CallToolResult, service.QuizWritten, error) {
+		out, err := s.svc.AttachQuiz(ctx, learnerID, in.ClientRequestID, in.RoadmapID, in.MilestoneID, in.Quiz)
+		return nil, out, toolError(err)
+	})
+
+	mcp.AddTool(srv, &mcp.Tool{
+		Name:        service.ToolUpdateQuiz,
+		Title:       "Update a Quiz",
+		Description: descUpdateQuiz,
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in quizInput) (*mcp.CallToolResult, service.QuizWritten, error) {
+		out, err := s.svc.UpdateQuiz(ctx, learnerID, in.ClientRequestID, in.RoadmapID, in.MilestoneID, in.Quiz)
+		return nil, out, toolError(err)
+	})
+
+	mcp.AddTool(srv, &mcp.Tool{
+		Name:        service.ToolGetProgress,
+		Title:       "Read progress",
+		Description: descGetProgress,
+		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in roadmapRef) (*mcp.CallToolResult, service.ProgressReport, error) {
+		out, err := s.svc.GetProgress(ctx, learnerID, in.RoadmapID)
+		return nil, out, toolError(err)
+	})
+
+	mcp.AddTool(srv, &mcp.Tool{
+		Name:        service.ToolGetAttemptDetail,
+		Title:       "Read Attempt answers",
+		Description: descGetAttemptDetail,
+		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in attemptDetailInput) (*mcp.CallToolResult, service.AttemptDetail, error) {
+		out, err := s.svc.GetAttemptDetail(ctx, learnerID, in.RoadmapID, in.MilestoneID, in.Limit)
+		return nil, out, toolError(err)
+	})
+}
+
+func boolPtr(b bool) *bool { return &b }
