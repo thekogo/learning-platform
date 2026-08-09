@@ -1,0 +1,23 @@
+# Secrets — the configuration prerequisites in docs/api-contract.md live here
+.env
+.env.*
+!.env.example
+
+# Go
+*.exe
+*.test
+*.out
+/backend/server
+/backend/bin/
+
+# Node — frontend/.gitignore covers its own tree; this is a backstop
+node_modules/
+.next/
+out/
+*.tsbuildinfo
+
+# Editors and OS
+.DS_Store
+*.swp
+.idea/
+.vscode/
