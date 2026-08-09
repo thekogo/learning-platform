@@ -1,0 +1,278 @@
+@import "tailwindcss";
+@plugin "@tailwindcss/typography";
+
+/* ------------------------------------------------------------------ tokens */
+
+:root {
+  --background: #fbfbfa;
+  --foreground: #16161a;
+  --card: #ffffff;
+  --card-foreground: #16161a;
+  --muted: #f1f1ef;
+  --muted-foreground: #63636b;
+  --border: #e3e3e0;
+  --input: #d6d6d2;
+  --primary: #2f4f4f;
+  --primary-foreground: #f7fbfa;
+  --accent: #0f766e;
+  --success: #15803d;
+  --success-soft: #eaf6ee;
+  --warning: #a16207;
+  --warning-soft: #fdf6e3;
+  --danger: #b42318;
+  --danger-soft: #fdecea;
+  --ring: #0f766e;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --background: #101113;
+    --foreground: #ececee;
+    --card: #17181b;
+    --card-foreground: #ececee;
+    --muted: #202126;
+    --muted-foreground: #9c9ca6;
+    --border: #2a2b31;
+    --input: #3a3b43;
+    --primary: #cfe3df;
+    --primary-foreground: #10201e;
+    --accent: #5eead4;
+    --success: #6ee7a8;
+    --success-soft: #12291d;
+    --warning: #fbbf5f;
+    --warning-soft: #2a2113;
+    --danger: #fca5a0;
+    --danger-soft: #2c1614;
+    --ring: #5eead4;
+  }
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-accent: var(--accent);
+  --color-success: var(--success);
+  --color-success-soft: var(--success-soft);
+  --color-warning: var(--warning);
+  --color-warning-soft: var(--warning-soft);
+  --color-danger: var(--danger);
+  --color-danger-soft: var(--danger-soft);
+  --color-ring: var(--ring);
+
+  --font-sans: var(--font-sans-stack);
+  --font-mono: var(--font-mono-stack);
+}
+
+html {
+  --font-sans-stack: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto,
+    "Helvetica Neue", Arial, sans-serif;
+  --font-mono-stack: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas,
+    "Liberation Mono", monospace;
+  --font-reading: ui-serif, Georgia, Cambria, "Times New Roman", serif;
+}
+
+body {
+  background: var(--background);
+  color: var(--foreground);
+  font-family: var(--font-sans-stack);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+/* Visible focus everywhere, never removed. */
+:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+  border-radius: 3px;
+}
+
+/* ------------------------------------------------------- reading surface */
+/*
+ * The Milestone reader is the only long-form surface in the product, so it gets
+ * a measure, a serif face and a real vertical rhythm rather than default prose.
+ */
+.reader {
+  font-family: var(--font-reading);
+  font-size: 1.0625rem;
+  line-height: 1.75;
+  max-width: 68ch;
+  color: var(--foreground);
+}
+
+@media (min-width: 768px) {
+  .reader {
+    font-size: 1.125rem;
+    line-height: 1.8;
+  }
+}
+
+.reader :where(h1, h2, h3, h4) {
+  font-family: var(--font-sans-stack);
+  font-weight: 650;
+  letter-spacing: -0.011em;
+  line-height: 1.25;
+  color: var(--foreground);
+  scroll-margin-top: 5rem;
+}
+
+.reader :where(h1) {
+  font-size: 1.75rem;
+  margin: 2.25rem 0 0.75rem;
+}
+.reader :where(h2) {
+  font-size: 1.375rem;
+  margin: 2rem 0 0.625rem;
+}
+.reader :where(h3) {
+  font-size: 1.125rem;
+  margin: 1.5rem 0 0.5rem;
+}
+.reader :where(h4) {
+  font-size: 1rem;
+  margin: 1.25rem 0 0.375rem;
+}
+.reader > :first-child {
+  margin-top: 0;
+}
+
+.reader :where(p) {
+  margin: 0 0 1.15em;
+}
+
+.reader :where(ul, ol) {
+  margin: 0 0 1.15em;
+  padding-left: 1.5em;
+}
+.reader :where(ul) {
+  list-style: disc;
+}
+.reader :where(ol) {
+  list-style: decimal;
+}
+.reader :where(li) {
+  margin: 0.3em 0;
+}
+.reader :where(li > ul, li > ol) {
+  margin: 0.3em 0;
+}
+
+.reader :where(a) {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  text-decoration-thickness: 1px;
+}
+
+.reader :where(strong) {
+  font-weight: 680;
+}
+
+.reader :where(blockquote) {
+  margin: 1.5em 0;
+  padding: 0.25em 0 0.25em 1.15em;
+  border-left: 3px solid var(--border);
+  color: var(--muted-foreground);
+  font-style: italic;
+}
+
+.reader :where(code) {
+  font-family: var(--font-mono-stack);
+  font-size: 0.86em;
+  background: var(--muted);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 0.1em 0.34em;
+  font-style: normal;
+}
+
+.reader :where(pre) {
+  font-family: var(--font-mono-stack);
+  font-size: 0.85rem;
+  line-height: 1.65;
+  background: var(--muted);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0.9rem 1rem;
+  margin: 0 0 1.35em;
+  overflow-x: auto;
+}
+
+.reader :where(pre code) {
+  background: none;
+  border: 0;
+  padding: 0;
+  font-size: inherit;
+}
+
+.reader :where(hr) {
+  border: 0;
+  border-top: 1px solid var(--border);
+  margin: 2.25em 0;
+}
+
+.reader :where(table) {
+  width: 100%;
+  border-collapse: collapse;
+  font-family: var(--font-sans-stack);
+  font-size: 0.9375rem;
+  margin: 0 0 1.35em;
+  display: block;
+  overflow-x: auto;
+}
+.reader :where(th, td) {
+  border: 1px solid var(--border);
+  padding: 0.45rem 0.7rem;
+  text-align: left;
+}
+.reader :where(th) {
+  background: var(--muted);
+  font-weight: 620;
+}
+
+.reader :where(img) {
+  max-width: 100%;
+  height: auto;
+  border-radius: 8px;
+}
+
+/* --------------------------------------------------------------- utilities */
+
+@keyframes livepulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(0.82);
+  }
+}
+
+.animate-livepulse {
+  animation: livepulse 1.8s ease-in-out infinite;
+}
+
+@keyframes shimmer {
+  100% {
+    transform: translateX(100%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+  }
+}
