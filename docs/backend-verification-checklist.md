@@ -11,16 +11,18 @@ looks exactly like a broken OAuth flow from the client's end.
 
 Terms are as defined in [CONTEXT.md](../CONTEXT.md).
 
-> **Partly run, 2026-08-10.** A project exists (`haeppzmaywtotctudpeg`). Steps 1, 2 and 4
-> pass, along with the authorization-server half of 5.1 and the `sub` check from 5.4: the
-> whole OAuth flow was driven from a terminal once dynamic client registration was on, so the
-> `aud` hook is confirmed — including that it survives a token refresh — and the Agent and
-> the website resolve to the same subject. It also found that `authorization_id` is **not** a
-> UUID, which both halves of our own code had been refusing. All of it is in
-> [phase-0-findings](./phase-0-findings.md).
+> **Run end to end, 2026-08-10.** Every step in this document now passes against real
+> infrastructure — Supabase project `haeppzmaywtotctudpeg`, the API on Cloud Run
+> (`asia-southeast1`), the frontend on Firebase Hosting. Step 6 included: an Agent authored a
+> Roadmap, a Learner sat its Quiz through the browser's API, and the Agent read the mark back.
 >
-> What is left needs a deployed backend: step 3, and the parts of 5 and 6 that involve our
-> own service.
+> Three things it caught that no amount of reading would have: `/healthz` never reaches a
+> Cloud Run service, `authorization_id` is not a UUID, and the direct database host is IPv6
+> only. All are recorded in [phase-0-findings](./phase-0-findings.md).
+>
+> What is **not** verified: a real MCP client. The flow was driven with curl, so the
+> `initialize` handshake, the tool list and the token all come from a client we wrote. Step
+> 5.3 with Claude Code is still ahead, and it needs Site URL pointing at the frontend.
 
 ## Conventions for this document
 

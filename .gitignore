@@ -2,6 +2,10 @@
 .env
 .env.*
 !.env.example
+# NEXT_PUBLIC_* is baked into the static export and served to every visitor, so
+# none of it can be a secret. It is tracked because a rebuild has to produce the
+# same site as the deployed one.
+!/frontend/.env.production
 
 # Go
 *.exe
@@ -15,6 +19,9 @@ node_modules/
 .next/
 out/
 *.tsbuildinfo
+
+# Firebase CLI upload cache — local, and it is not small.
+.firebase/
 
 # Editors and OS
 .DS_Store

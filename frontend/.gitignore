@@ -32,6 +32,9 @@ yarn-error.log*
 
 # env files (can opt-in for committing if needed)
 .env*
+# Except the build-time public config: NEXT_PUBLIC_* is served to every visitor,
+# so none of it is a secret, and a rebuild has to produce the deployed site.
+!.env.production
 !.env.example
 
 # vercel

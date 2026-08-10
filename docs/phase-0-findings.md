@@ -275,3 +275,43 @@ skipping it costs nothing observable. Stateless Cloud Run stands.
 `modelcontextprotocol/go-sdk` requires **Go 1.25.0**. This machine has **1.22.2**. The
 toolchain has to be upgraded before the SDK can be used at all. Not hard, but it blocks the
 first line of real backend code.
+
+## Deployment — 2026-08-10
+
+The API runs on Cloud Run (`learning-platform-api`, `asia-southeast1`, closest to Supabase's
+`ap-southeast-1`) and the frontend as a static export on Firebase Hosting. Three facts the
+deployment established that no amount of reading would have.
+
+**`/healthz` never reaches a Cloud Run service.** Google's frontend answers it with its own
+404 page and no `Server` header, while `/health`, `/livez`, `/readyz` and every other path
+reach the router. The endpoint is `/health` now. A health check that works locally and 404s
+in production is worse than none, because it is trusted.
+
+**The database is only reachable through the pooler.** `db.<ref>.supabase.co` resolves to
+IPv6 only and Cloud Run has no IPv6 egress, so Supavisor is a requirement rather than a
+preference. This project is served by `aws-0`, not `aws-1` — the wrong host answers
+`tenant/user not found` while the right one answers `password authentication failed`, which
+identifies it without knowing the password. On the transaction pooler pgx must stop preparing
+statements: `&default_query_exec_mode=exec`, which pgx v5.10 reads from the URL.
+
+**A password reset takes a few minutes to reach the transaction pooler.** Session mode (5432)
+accepted the new password immediately while transaction mode (6543) went on refusing it, and
+then started accepting it unprompted. Worth knowing before concluding the password is wrong —
+the two ports disagreeing is the signal.
+
+### The full round trip, on real infrastructure
+
+Everything in [the checklist](./backend-verification-checklist.md) passes, including step 6:
+an Agent registered itself, was consented to through **our** screen's endpoints, authored a
+Roadmap, and then read back the mark a Learner scored on its Quiz through the browser's API.
+The `aud` on the Agent's token matched what `/.well-known/oauth-protected-resource`
+advertises, and there is exactly one `learners` row for the person who is both.
+
+Two smaller confirmations: our consent endpoints returned exactly the contract's shape against
+a live authorization request, and marking held — `correct_answer` came back as the choice's
+text, and a short answer submitted as `"  PG_LOCKS "` was accepted.
+
+**Still unverified: a real MCP client.** All of the above was driven with curl, so the
+handshake and the tool list were exercised by a client we wrote. Claude Code against the
+deployed `/mcp` is the last untested thing, and it needs Site URL pointing at the frontend so
+consent lands on our page rather than on `localhost:3000`.
