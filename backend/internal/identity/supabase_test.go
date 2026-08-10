@@ -355,3 +355,47 @@ func TestConsentIsUnconfiguredWithoutASupabaseProject(t *testing.T) {
 		t.Errorf("got %v, want ErrProviderUnconfigured", err)
 	}
 }
+
+// TestDuplicateSignupIsAConflict pins a mapping that was measured rather than
+// reasoned about: the live project answers a repeat signup with 422, not the
+// 409 the status alone would suggest. A Learner who already has an account
+// should be told that, and a client should be able to tell it apart from
+// malformed details by status — which is the whole point of a stable mapping.
+func TestDuplicateSignupIsAConflict(t *testing.T) {
+	t.Parallel()
+
+	stub := &stubProvider{
+		status: http.StatusUnprocessableEntity,
+		body:   `{"code":422,"error_code":"user_already_exists","msg":"User already registered"}`,
+	}
+	provider := newStub(t, stub)
+
+	_, err := provider.SignUp(context.Background(), "taken@example.com", "correct horse battery staple")
+	e := apierr.From(err)
+	if e == nil {
+		t.Fatal("expected a refusal")
+	}
+	if e.Status != http.StatusConflict || e.Code != apierr.CodeConflict {
+		t.Errorf("got %d/%s, want %d/%s", e.Status, e.Code, http.StatusConflict, apierr.CodeConflict)
+	}
+	if !strings.Contains(e.Message, "already registered") {
+		t.Errorf("message = %q; the provider's own wording is more use than ours", e.Message)
+	}
+}
+
+// TestOtherUnprocessableSignupsStayBadRequest: 422 is not a conflict on its
+// own. A weak password is the Learner's to fix, not an account that exists.
+func TestOtherUnprocessableSignupsStayBadRequest(t *testing.T) {
+	t.Parallel()
+
+	stub := &stubProvider{
+		status: http.StatusUnprocessableEntity,
+		body:   `{"code":422,"error_code":"weak_password","msg":"Password is too short"}`,
+	}
+	provider := newStub(t, stub)
+
+	_, err := provider.SignUp(context.Background(), "new@example.com", "short")
+	if e := apierr.From(err); e == nil || e.Status != http.StatusBadRequest {
+		t.Errorf("got %v, want 400", err)
+	}
+}

@@ -4,6 +4,7 @@ import Link from "next/link";
 
 import { IS_MOCK } from "@/lib/env";
 import { MOCK_AUTHORIZATIONS } from "@/mocks/authorizations";
+import { routes } from "@/lib/routes";
 
 /**
  * Mock mode only. In production Supabase mints the `authorization_id` and sends
@@ -24,7 +25,7 @@ export function DemoAuthorizations() {
         {MOCK_AUTHORIZATIONS.map((authorization) => (
           <li key={authorization.authorization_id}>
             <Link
-              href={`/oauth/consent?authorization_id=${authorization.authorization_id}`}
+              href={routes.consent(authorization.authorization_id)}
               className="inline-flex rounded-lg border border-input bg-card px-2.5 py-1 text-xs font-medium hover:bg-background"
             >
               {authorization.label}

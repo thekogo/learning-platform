@@ -6,6 +6,7 @@ import { readableError } from "@/lib/api/errors";
 import { useConnectionStatus, useRoadmaps } from "@/lib/api/hooks";
 import type { RoadmapSummary } from "@/lib/api/types";
 import { plural, relativeTime } from "@/lib/format";
+import { routes } from "@/lib/routes";
 import {
   Badge,
   Card,
@@ -128,7 +129,7 @@ function RoadmapCard({ roadmap }: { roadmap: RoadmapSummary }) {
 
   return (
     <Card as="li" className="transition-colors hover:border-accent/40">
-      <Link href={`/roadmaps/${roadmap.id}`} className="block p-5 sm:p-6">
+      <Link href={routes.roadmap(roadmap.id)} className="block p-5 sm:p-6">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <h2 className="text-lg font-semibold tracking-tight text-balance">{roadmap.title}</h2>
           {complete ? (

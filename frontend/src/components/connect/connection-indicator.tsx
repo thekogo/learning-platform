@@ -7,6 +7,7 @@ import { useConnectionStatus } from "@/lib/api/hooks";
 import { readableError } from "@/lib/api/errors";
 import { cx, relativeTime } from "@/lib/format";
 import { Card, Skeleton, Spinner } from "@/components/ui";
+import { routes } from "@/lib/routes";
 
 /**
  * The whole point of the Connect page.
@@ -130,7 +131,7 @@ export function ConnectionIndicator() {
 
         {connected ? (
           <Link
-            href="/roadmaps"
+            href={routes.roadmaps()}
             className="inline-flex shrink-0 items-center justify-center rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:opacity-90"
           >
             Go to your Roadmaps

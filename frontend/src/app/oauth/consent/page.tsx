@@ -1,6 +1,9 @@
 import type { Metadata } from "next";
+import { Suspense } from "react";
 
-import { ConsentScreen } from "@/components/oauth/consent-screen";
+import { RouteFallback } from "@/components/route-params";
+
+import { ConsentRoute } from "./screen";
 
 export const metadata: Metadata = {
   title: "Approve an Agent",
@@ -18,16 +21,10 @@ export const metadata: Metadata = {
  * there is no session and swaps it back when there is — without navigating, so
  * the address bar keeps this URL and its `authorization_id` across signing in.
  */
-export default async function ConsentPage({
-  searchParams,
-}: {
-  searchParams: Promise<{ [key: string]: string | string[] | undefined }>;
-}) {
-  const { authorization_id: value } = await searchParams;
-
-  // A repeated `?authorization_id=` is ambiguous, and picking one of two
-  // requests is not a guess worth making on the screen that grants access.
-  const authorizationId = typeof value === "string" ? value : null;
-
-  return <ConsentScreen authorizationId={authorizationId} />;
+export default function ConsentPage() {
+  return (
+    <Suspense fallback={<RouteFallback />}>
+      <ConsentRoute />
+    </Suspense>
+  );
 }

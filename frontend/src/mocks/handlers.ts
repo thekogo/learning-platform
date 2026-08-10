@@ -145,17 +145,17 @@ export const handlers = [
     const password = body.password ?? "";
 
     if (!email.includes("@")) {
-      return fail(400, "validation_failed", "Enter a valid email address.");
+      return fail(400, "bad_request", "Enter a valid email address.");
     }
     if (password.length < MIN_PASSWORD_LENGTH) {
       return fail(
         400,
-        "validation_failed",
+        "bad_request",
         `Password must be at least ${MIN_PASSWORD_LENGTH} characters.`,
       );
     }
     if (db().account && db().account?.email.toLowerCase() === email.toLowerCase()) {
-      return fail(409, "email_taken", "An account already exists for that email address.");
+      return fail(409, "conflict", "An account already exists for that email address.");
     }
 
     createAccount(email, password);
@@ -171,10 +171,10 @@ export const handlers = [
     const password = body.password ?? "";
 
     if (!email || password.length < MIN_PASSWORD_LENGTH) {
-      return fail(401, "invalid_credentials", "That email and password do not match an account.");
+      return fail(401, "unauthenticated", "That email and password do not match an account.");
     }
     if (!signIn(email, password)) {
-      return fail(401, "invalid_credentials", "That email and password do not match an account.");
+      return fail(401, "unauthenticated", "That email and password do not match an account.");
     }
     return HttpResponse.json(currentLearner());
   }),
@@ -318,7 +318,7 @@ export const handlers = [
 
     const roadmapId = String(params.roadmapId);
     const roadmap = liveRoadmap(roadmapId);
-    if (!roadmap) return fail(404, "roadmap_not_found", "That Roadmap does not exist.");
+    if (!roadmap) return fail(404, "not_found", "That Roadmap does not exist.");
 
     const milestones: MilestoneListItem[] = roadmap.milestones.map((milestone) => ({
       id: milestone.id,
@@ -348,7 +348,7 @@ export const handlers = [
 
     const roadmapId = String(params.roadmapId);
     if (!liveRoadmap(roadmapId)) {
-      return fail(404, "roadmap_not_found", "That Roadmap does not exist.");
+      return fail(404, "not_found", "That Roadmap does not exist.");
     }
 
     // Soft delete: the Roadmap stops being listed, and the Enrollment and
@@ -367,7 +367,7 @@ export const handlers = [
     const roadmapId = String(params.roadmapId);
     const milestoneId = String(params.milestoneId);
     const found = liveMilestone(roadmapId, milestoneId);
-    if (!found) return fail(404, "milestone_not_found", "That Milestone does not exist.");
+    if (!found) return fail(404, "not_found", "That Milestone does not exist.");
 
     const { roadmap, milestone } = found;
     const index = roadmap.milestones.findIndex((item) => item.id === milestone.id);
@@ -398,7 +398,7 @@ export const handlers = [
       const roadmapId = String(params.roadmapId);
       const milestoneId = String(params.milestoneId);
       if (!liveMilestone(roadmapId, milestoneId)) {
-        return fail(404, "milestone_not_found", "That Milestone does not exist.");
+        return fail(404, "not_found", "That Milestone does not exist.");
       }
 
       const body = (await request.json()) as {
@@ -408,11 +408,11 @@ export const handlers = [
 
       const status = body.status ?? "not_started";
       if (!["not_started", "in_progress", "done"].includes(status)) {
-        return fail(400, "validation_failed", "`status` must be not_started, in_progress or done.");
+        return fail(400, "bad_request", "`status` must be not_started, in_progress or done.");
       }
       const confidence = body.confidence ?? null;
       if (confidence !== null && (confidence < 1 || confidence > 5)) {
-        return fail(400, "validation_failed", "`confidence` must be between 1 and 5, or null.");
+        return fail(400, "bad_request", "`confidence` must be between 1 and 5, or null.");
       }
 
       enrollmentFor(roadmapId);
@@ -428,9 +428,9 @@ export const handlers = [
     await think();
 
     const found = liveMilestone(String(params.roadmapId), String(params.milestoneId));
-    if (!found) return fail(404, "milestone_not_found", "That Milestone does not exist.");
+    if (!found) return fail(404, "not_found", "That Milestone does not exist.");
     if (!found.milestone.quiz) {
-      return fail(404, "quiz_not_found", "This Milestone has no Quiz.");
+      return fail(404, "not_found", "This Milestone has no Quiz.");
     }
 
     const quiz: Quiz = {
@@ -453,7 +453,7 @@ export const handlers = [
       const milestoneId = String(params.milestoneId);
       const found = liveMilestone(roadmapId, milestoneId);
       if (!found?.milestone.quiz) {
-        return fail(404, "quiz_not_found", "This Milestone has no Quiz.");
+        return fail(404, "not_found", "This Milestone has no Quiz.");
       }
 
       const payload = (await request.json()) as SubmitAttemptInput;
@@ -544,7 +544,7 @@ export const handlers = [
         String(params.milestoneId),
         String(params.attemptId),
       );
-      if (!attempt) return fail(404, "attempt_not_found", "That Attempt does not exist.");
+      if (!attempt) return fail(404, "not_found", "That Attempt does not exist.");
 
       const detail: MarkedAttempt = {
         attempt_id: attempt.attempt_id,
@@ -566,7 +566,7 @@ export const handlers = [
 
     const roadmapId = String(params.roadmapId);
     const roadmap = liveRoadmap(roadmapId);
-    if (!roadmap) return fail(404, "roadmap_not_found", "That Roadmap does not exist.");
+    if (!roadmap) return fail(404, "not_found", "That Roadmap does not exist.");
 
     const now = new Date().toISOString();
     enrollmentFor(roadmapId);
@@ -576,7 +576,8 @@ export const handlers = [
       draft.enrollments[roadmapId] = { ...draft.enrollments[roadmapId], last_reset_at: now };
     });
 
-    return HttpResponse.json({ enrollment: db().enrollments[roadmapId] });
+    // Bare, exactly as the backend sends it — not wrapped in `{enrollment}`.
+    return HttpResponse.json(db().enrollments[roadmapId]);
   }),
 
   /* ------------------------------------------------------- demo-only ---

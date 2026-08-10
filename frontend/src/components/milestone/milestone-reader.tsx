@@ -9,6 +9,7 @@ import type { Confidence, MilestoneStatus, Reference } from "@/lib/api/types";
 import { cx, plural } from "@/lib/format";
 import { ConfidencePicker } from "@/components/confidence";
 import { Markdown } from "@/components/markdown";
+import { routes } from "@/lib/routes";
 import {
   Badge,
   Card,
@@ -52,7 +53,7 @@ export function MilestoneReader({
         <EmptyState
           title="That Milestone is not here"
           action={
-            <LinkButton href={`/roadmaps/${roadmapId}`} variant="primary">
+            <LinkButton href={routes.roadmap(roadmapId)} variant="primary">
               Back to the Roadmap
             </LinkButton>
           }
@@ -77,7 +78,7 @@ export function MilestoneReader({
     <article>
       <nav aria-label="Breadcrumb" className="mb-6">
         <Link
-          href={`/roadmaps/${roadmapId}`}
+          href={routes.roadmap(roadmapId)}
           className="text-sm text-muted-foreground transition-colors hover:text-foreground"
         >
           ← {data.roadmap_title}
@@ -289,7 +290,7 @@ function ProgressPanel({
           </div>
           <LinkButton
             variant="primary"
-            href={`/roadmaps/${roadmapId}/milestones/${milestoneId}/quiz`}
+            href={routes.quiz(roadmapId, milestoneId)}
           >
             Take the Quiz
           </LinkButton>
@@ -347,14 +348,14 @@ function MilestoneNav({
       className="mt-10 flex items-center justify-between gap-4 border-t border-border pt-6"
     >
       {previousId ? (
-        <LinkButton href={`/roadmaps/${roadmapId}/milestones/${previousId}`}>
+        <LinkButton href={routes.milestone(roadmapId, previousId)}>
           ← Previous Milestone
         </LinkButton>
       ) : (
         <span />
       )}
       {nextId ? (
-        <LinkButton href={`/roadmaps/${roadmapId}/milestones/${nextId}`}>
+        <LinkButton href={routes.milestone(roadmapId, nextId)}>
           Next Milestone →
         </LinkButton>
       ) : (

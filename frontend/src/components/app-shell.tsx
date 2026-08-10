@@ -7,6 +7,7 @@ import type { ReactNode } from "react";
 import { useConnectionStatus } from "@/lib/api/hooks";
 import { IS_MOCK } from "@/lib/env";
 import { cx } from "@/lib/format";
+import { routes } from "@/lib/routes";
 import { useAuth } from "./auth/auth-gate";
 
 const NAV = [
@@ -31,7 +32,7 @@ export function AppShell({ children }: { children: ReactNode }) {
 
       <header className="sticky top-0 z-30 border-b border-border bg-background/85 backdrop-blur">
         <div className="mx-auto flex h-14 max-w-5xl items-center gap-4 px-4 sm:px-6">
-          <Link href="/roadmaps" className="flex items-center gap-2 font-semibold tracking-tight">
+          <Link href={routes.roadmaps()} className="flex items-center gap-2 font-semibold tracking-tight">
             <span
               aria-hidden="true"
               className="grid size-6 place-items-center rounded-md bg-primary text-[11px] font-bold text-primary-foreground"

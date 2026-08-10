@@ -2,6 +2,7 @@ import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it } from "vitest";
 
+import { routes } from "@/lib/routes";
 import { MilestoneReader } from "./milestone-reader";
 import {
   FIRST_MILESTONE,
@@ -151,7 +152,7 @@ describe("Milestone reader", () => {
       ).toBeInTheDocument();
       expect(screen.getByRole("link", { name: /back to the roadmap/i })).toHaveAttribute(
         "href",
-        `/roadmaps/${INDEXING_ROADMAP.id}`,
+        routes.roadmap(INDEXING_ROADMAP.id),
       );
     });
   });

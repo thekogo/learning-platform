@@ -388,6 +388,12 @@ func providerError(status int, raw []byte) error {
 
 	message := firstNonEmpty(body.ErrorDescription, body.Message, body.Msg, body.Error)
 	switch {
+	// Measured against the live project: a duplicate signup is a 422, not the
+	// 409 the status mapping would otherwise want. It is a conflict whatever
+	// the provider calls it, and the client distinguishes "this email is taken"
+	// from "these details are malformed" by status alone.
+	case body.Code == "user_already_exists":
+		return apierr.Conflict(firstNonEmpty(message, "An account with that email already exists."))
 	case status == http.StatusBadRequest || status == http.StatusUnprocessableEntity:
 		if message == "" {
 			message = "The identity provider rejected those details."

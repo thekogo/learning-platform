@@ -72,7 +72,11 @@ func NewQuizView(q domain.Quiz, milestoneTitle string) QuizView {
 // committed to an answer. `correct_answer` is text: for multiple choice it is
 // the correct option's body, never its id.
 type MarkedAnswerView struct {
-	QuestionID    string `json:"question_id"`
+	// Null once the Agent has rewritten that Quiz, which a low mark is exactly
+	// what provokes — the expected case, not an error. Flattening it to "" would
+	// hand every answer in a rewritten Attempt the same value, which is worse
+	// than absent for anything keying off it.
+	QuestionID    *string `json:"question_id"`
 	Ordinal       int    `json:"ordinal"`
 	IsCorrect     bool   `json:"is_correct"`
 	Given         string `json:"given"`
@@ -147,8 +151,11 @@ func (s *Service) SubmitAttempt(ctx context.Context, learnerID, roadmapID, miles
 		Answers: make([]MarkedAnswerView, 0, len(marking.Answers)),
 	}
 	for _, a := range marking.Answers {
+		// A freshly marked answer always knows its question: the Quiz was read
+		// moments ago to mark it.
+		questionID := a.QuestionID
 		out.Answers = append(out.Answers, MarkedAnswerView{
-			QuestionID: a.QuestionID, Ordinal: a.Ordinal, IsCorrect: a.IsCorrect,
+			QuestionID: &questionID, Ordinal: a.Ordinal, IsCorrect: a.IsCorrect,
 			Given: a.Given, CorrectAnswer: a.CorrectAnswer, Explanation: a.Explanation,
 		})
 	}
@@ -184,13 +191,10 @@ func (s *Service) GetAttempt(ctx context.Context, learnerID, roadmapID, mileston
 	}
 	for _, a := range rec.Answers {
 		// question_id goes null when the Quiz is rewritten; the answer itself
-		// survives, so the field empties rather than the row disappearing.
-		questionID := ""
-		if a.QuestionID != nil {
-			questionID = *a.QuestionID
-		}
+		// survives, so the field empties rather than the row disappearing. It
+		// travels as null, so a reader can tell "rewritten" from "id unknown".
 		out.Answers = append(out.Answers, MarkedAnswerView{
-			QuestionID: questionID, Ordinal: a.Ordinal, IsCorrect: a.IsCorrect,
+			QuestionID: a.QuestionID, Ordinal: a.Ordinal, IsCorrect: a.IsCorrect,
 			Given: a.AnswerBody, CorrectAnswer: a.CorrectAnswer, Explanation: a.Explanation,
 		})
 	}

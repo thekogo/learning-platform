@@ -282,7 +282,12 @@ export interface SubmitAttemptInput {
 
 /** One marked answer. Returned only after an Attempt has been submitted. */
 export interface MarkedAnswer {
-  question_id: Uuid;
+  /**
+   * Null once the Agent has rewritten that Quiz — the expected case, not an
+   * error, since a low mark is exactly what provokes a rewrite. Never key UI
+   * off it; `ordinal` is what identifies an answer within its Attempt.
+   */
+  question_id: Uuid | null;
   ordinal: number;
   is_correct: boolean;
   /** What the Learner gave, as text. */
@@ -324,6 +329,9 @@ export interface AttemptHistoryResponse {
 
 /* ------------------------------------------------------------------- reset */
 
-export interface EnrollmentResetResponse {
-  enrollment: Enrollment;
-}
+/**
+ * `POST /api/roadmaps/{id}/enrollment/reset` returns the Enrollment **bare**,
+ * not wrapped in `{enrollment}`. This was typed as a wrapper and the mock
+ * agreed with it, so nothing caught it until the Go structs were read.
+ */
+export type EnrollmentResetResponse = Enrollment;

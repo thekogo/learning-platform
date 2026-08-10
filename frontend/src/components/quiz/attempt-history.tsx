@@ -239,7 +239,10 @@ function AttemptRow({
                 {[...wrong]
                   .sort((a, b) => a.ordinal - b.ordinal)
                   .map((answer) => (
-                    <li key={answer.question_id} className="text-sm">
+                    // Keyed on ordinal, not question_id: the id goes null once
+                    // the Agent rewrites the Quiz, and a rewrite is what a low
+                    // mark provokes — exactly the Attempt being read here.
+                    <li key={answer.ordinal} className="text-sm">
                       <p className="font-medium">
                         Question {answer.ordinal} —{" "}
                         <span className="text-danger">

@@ -83,7 +83,8 @@ Next.js ──REST──▶ Go ──SQL──▶ Postgres
 Agent   ──MCP───▶ Go ──SQL──▶ Postgres
 ```
 
-**Frontend** — React / Next.js, TanStack, Tailwind, on Vercel. Talks only to the Go API.
+**Frontend** — React / Next.js, TanStack, Tailwind, exported statically to Firebase
+Hosting. Talks only to the Go API.
 
 **Backend** — Go 1.25 with Gin and the official
 [`modelcontextprotocol/go-sdk`](https://github.com/modelcontextprotocol/go-sdk) (v1, API

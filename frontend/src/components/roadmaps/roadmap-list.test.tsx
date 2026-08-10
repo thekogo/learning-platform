@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 
 import { RoadmapList } from "./roadmap-list";
 import { server } from "@/test/setup";
+import { routes } from "@/lib/routes";
 import {
   INDEXING_ROADMAP,
   renderWithProviders,
@@ -18,7 +19,7 @@ describe("Roadmap list", () => {
 
     expect(
       await screen.findByRole("link", { name: new RegExp(INDEXING_ROADMAP.title) }),
-    ).toHaveAttribute("href", `/roadmaps/${INDEXING_ROADMAP.id}`);
+    ).toHaveAttribute("href", routes.roadmap(INDEXING_ROADMAP.id));
 
     expect(screen.getByText(`0 of ${INDEXING_ROADMAP.milestones.length} Milestones done`))
       .toBeInTheDocument();

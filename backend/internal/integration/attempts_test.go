@@ -71,11 +71,17 @@ func TestMarkingIsServerSide(t *testing.T) {
 			marked.CorrectCount, marked.QuestionCount)
 	}
 	for _, a := range marked.Answers {
+		// A freshly marked answer knows its question — the Quiz was read to mark
+		// it. Only a stored Attempt whose Quiz was rewritten has none.
+		if a.QuestionID == nil {
+			t.Errorf("answer %d came back with no question_id", a.Ordinal)
+			continue
+		}
 		if a.CorrectAnswer == "" {
-			t.Errorf("question %s came back with no correct_answer", a.QuestionID)
+			t.Errorf("question %s came back with no correct_answer", *a.QuestionID)
 		}
 		if a.Explanation == "" {
-			t.Errorf("question %s came back with no explanation", a.QuestionID)
+			t.Errorf("question %s came back with no explanation", *a.QuestionID)
 		}
 	}
 

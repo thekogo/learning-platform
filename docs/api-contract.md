@@ -27,12 +27,17 @@ they are listed here.
 ### 1. One apex domain — DNS
 
 `SameSite=Lax` sends the cookie only to the same registrable domain. The default deployment
-— `*.vercel.app` for the frontend, `*.run.app` for the API — is cross-site, so the cookie
-would never be sent at all. **The frontend and the API must share one apex**:
-`app.example.com` on Vercel, `api.example.com` mapped to Cloud Run.
+— `*.web.app` for the frontend, `*.run.app` for the API — is cross-site, so the cookie would
+never be sent at all. **The frontend and the API must share one apex**: `app.example.com` on
+Firebase Hosting, `api.example.com` mapped to Cloud Run.
+
+The frontend is a **static export** (`output: 'export'`), which costs one thing worth
+recording: a static host cannot serve a path segment nobody could enumerate at build time,
+so Roadmap and Milestone ids travel in the query string — `/roadmaps/detail?id=…`, not
+`/roadmaps/{id}`. Every URL is built in `frontend/src/lib/routes.ts` and nowhere else.
 
 Rejected: `SameSite=None` makes it a third-party cookie, which browsers are in the middle of
-killing; proxying `/api/*` through Vercel rewrites adds a hop and egress cost to every call.
+killing; proxying `/api/*` through the frontend host adds a hop and egress cost to every call.
 
 ### 2. Email confirmation off — Supabase Auth
 

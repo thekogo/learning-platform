@@ -9,6 +9,7 @@ import { useDeleteRoadmap, useResetEnrollment, useRoadmap } from "@/lib/api/hook
 import type { MilestoneListItem } from "@/lib/api/types";
 import { STATUS_LABEL, cx, plural, relativeTime } from "@/lib/format";
 import { ConfidenceDots } from "@/components/confidence";
+import { routes } from "@/lib/routes";
 import {
   Badge,
   Button,
@@ -49,7 +50,7 @@ export function RoadmapDetail({ roadmapId }: { roadmapId: string }) {
         <EmptyState
           title="That Roadmap is not here"
           action={
-            <LinkButton href="/roadmaps" variant="primary">
+            <LinkButton href={routes.roadmaps()} variant="primary">
               Back to your Roadmaps
             </LinkButton>
           }
@@ -77,7 +78,7 @@ export function RoadmapDetail({ roadmapId }: { roadmapId: string }) {
     <>
       <nav aria-label="Breadcrumb" className="mb-5">
         <Link
-          href="/roadmaps"
+          href={routes.roadmaps()}
           className="text-sm text-muted-foreground transition-colors hover:text-foreground"
         >
           ← All Roadmaps
@@ -142,7 +143,7 @@ function MilestoneRow({
   return (
     <Card as="li" className="transition-colors hover:border-accent/40">
       <Link
-        href={`/roadmaps/${roadmapId}/milestones/${milestone.id}`}
+        href={routes.milestone(roadmapId, milestone.id)}
         className="flex items-start gap-4 p-5"
       >
         <span
@@ -301,7 +302,7 @@ function DeleteRoadmap({ roadmapId, title }: { roadmapId: string; title: string 
               disabled={remove.isPending}
               onClick={() => {
                 remove.mutate(undefined, {
-                  onSuccess: () => router.push("/roadmaps"),
+                  onSuccess: () => router.push(routes.roadmaps()),
                   onError: () => setConfirming(false),
                 });
               }}

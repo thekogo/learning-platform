@@ -7,6 +7,7 @@ import { isApiError, readableError } from "@/lib/api/errors";
 import { useQuiz, useSubmitAttempt } from "@/lib/api/hooks";
 import type { AnswerInput, MarkedAttempt, QuizQuestion } from "@/lib/api/types";
 import { cx, percent, plural } from "@/lib/format";
+import { routes } from "@/lib/routes";
 import { AttemptHistory } from "./attempt-history";
 import {
   Badge,
@@ -103,7 +104,7 @@ export function QuizRunner({ roadmapId, milestoneId }: { roadmapId: string; mile
         <EmptyState
           title="There is no Quiz here"
           action={
-            <LinkButton href={`/roadmaps/${roadmapId}/milestones/${milestoneId}`} variant="primary">
+            <LinkButton href={routes.milestone(roadmapId, milestoneId)} variant="primary">
               Back to the Milestone
             </LinkButton>
           }
@@ -130,7 +131,7 @@ export function QuizRunner({ roadmapId, milestoneId }: { roadmapId: string; mile
     <div>
       <nav aria-label="Breadcrumb" className="mb-6">
         <Link
-          href={`/roadmaps/${roadmapId}/milestones/${milestoneId}`}
+          href={routes.milestone(roadmapId, milestoneId)}
           className="text-sm text-muted-foreground transition-colors hover:text-foreground"
         >
           ← {quiz.data.milestone_title}
@@ -349,10 +350,10 @@ function Results({
           <Button variant="primary" onClick={onRetake}>
             Retake the Quiz
           </Button>
-          <LinkButton href={`/roadmaps/${roadmapId}/milestones/${milestoneId}`}>
+          <LinkButton href={routes.milestone(roadmapId, milestoneId)}>
             Back to the Milestone
           </LinkButton>
-          <LinkButton href={`/roadmaps/${roadmapId}`} variant="ghost">
+          <LinkButton href={routes.roadmap(roadmapId)} variant="ghost">
             Back to the Roadmap
           </LinkButton>
         </div>
@@ -364,13 +365,18 @@ function Results({
           .map((answer, index) => (
             <Card
               as="li"
-              key={answer.question_id}
+              // Ordinal, not question_id: the id is null on an Attempt whose
+              // Quiz has since been rewritten.
+              key={answer.ordinal}
               className={cx("p-5", answer.is_correct ? "" : "border-danger/30")}
             >
               <div className="flex items-start justify-between gap-3">
                 <p className="text-base font-medium text-pretty">
                   <span className="mr-2 text-muted-foreground">{index + 1}.</span>
-                  {promptFor.get(answer.question_id) ?? "This question has changed since you sat it."}
+                  {/* A null question_id is the rewrite itself: there is no
+                      question left to look up, which the fallback already says. */}
+                  {(answer.question_id ? promptFor.get(answer.question_id) : undefined) ??
+                    "This question has changed since you sat it."}
                 </p>
                 <Badge tone={answer.is_correct ? "success" : "danger"}>
                   {answer.is_correct ? "Correct" : "Wrong"}

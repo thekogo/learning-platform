@@ -227,7 +227,7 @@ func TestGetAttemptReadsBackTheSameShape(t *testing.T) {
 	}
 	for i, a := range read.Answers {
 		want := submitted.Answers[i]
-		if a.QuestionID != want.QuestionID || a.Ordinal != want.Ordinal ||
+		if !sameQuestionID(a.QuestionID, want.QuestionID) || a.Ordinal != want.Ordinal ||
 			a.IsCorrect != want.IsCorrect || a.Given != want.Given ||
 			a.CorrectAnswer != want.CorrectAnswer || a.Explanation != want.Explanation {
 			t.Errorf("answer %d read back as %+v, want %+v", i, a, want)
@@ -235,6 +235,15 @@ func TestGetAttemptReadsBackTheSameShape(t *testing.T) {
 	}
 	assertShape(t, "MarkedAttempt", keysOf(t, read),
 		"attempt_id", "correct_count", "question_count", "submitted_at", "answers")
+}
+
+// sameQuestionID compares the nullable key by value. Comparing the pointers
+// would pass only by accident: a read-back Attempt builds its own strings.
+func sameQuestionID(a, b *string) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
 }
 
 // TestGetAttemptSurvivesAQuizRewrite is why the key is snapshotted onto the
@@ -268,10 +277,12 @@ func TestGetAttemptSurvivesAQuizRewrite(t *testing.T) {
 	if !strings.Contains(read.Answers[0].Explanation, "moves a non-Copy value") {
 		t.Errorf("explanation = %q; it must be the one the Learner was shown", read.Answers[0].Explanation)
 	}
-	// question_id points at a row that no longer exists, so it empties out
-	// rather than dangling.
-	if read.Answers[0].QuestionID != "" {
-		t.Errorf("question_id = %q; the question is gone, so there is nothing to point at", read.Answers[0].QuestionID)
+	// question_id points at a row that no longer exists, so it goes null rather
+	// than dangling — and null rather than "", so that a reader can tell a
+	// rewritten Quiz from an id it merely failed to read.
+	if read.Answers[0].QuestionID != nil {
+		t.Errorf("question_id = %q; the question is gone, so there is nothing to point at",
+			*read.Answers[0].QuestionID)
 	}
 }
 

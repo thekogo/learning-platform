@@ -7,6 +7,7 @@ import { RoadmapDetail } from "./roadmap-detail";
 import { RoadmapList } from "./roadmap-list";
 import { server } from "@/test/setup";
 import { INDEXING_ROADMAP, renderWithProviders, seedSignedInWithContent } from "@/test/utils";
+import { routes } from "@/lib/routes";
 
 const push = vi.fn();
 
@@ -53,7 +54,7 @@ describe("Roadmap detail", () => {
       const link = screen.getByRole("link", { name: new RegExp(milestone.title) });
       expect(link).toHaveAttribute(
         "href",
-        `/roadmaps/${INDEXING_ROADMAP.id}/milestones/${milestone.id}`,
+        routes.milestone(INDEXING_ROADMAP.id, milestone.id),
       );
       expect(link).not.toHaveAttribute("aria-disabled");
     }
