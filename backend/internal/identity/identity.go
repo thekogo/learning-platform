@@ -23,6 +23,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/thekogo/learning-platform/backend/internal/apierr"
 	"github.com/thekogo/learning-platform/backend/internal/domain"
 	"github.com/thekogo/learning-platform/backend/internal/store"
@@ -56,6 +58,14 @@ type Caller struct {
 	// SessionID is the web_sessions row backing a browser call. Empty for an
 	// Agent.
 	SessionID string
+	// ProviderAccessToken is the identity provider's token for this browser
+	// session, already refreshed if it was close to expiring. It is here so
+	// that a handler acting *as the Learner* against the provider — only the
+	// consent screen does — cannot end up sending an expired one.
+	//
+	// It never leaves the server (ADR-0004, amended): nothing that serialises a
+	// response reads this field.
+	ProviderAccessToken string
 }
 
 // An Authenticator owns every path from a credential to a Learner.
@@ -175,7 +185,11 @@ func (a *Authenticator) startSession(ctx context.Context, learner domain.Learner
 		return SignedIn{}, err
 	}
 	return SignedIn{
-		Caller:         Caller{Learner: learner, SessionID: ws.ID},
+		Caller: Caller{
+			Learner:             learner,
+			SessionID:           ws.ID,
+			ProviderAccessToken: ws.ProviderAccessToken,
+		},
 		CookieToken:    token,
 		SessionStarted: true,
 	}, nil
@@ -234,6 +248,10 @@ func (a *Authenticator) AuthenticateSession(ctx context.Context, cookieToken str
 		if err := a.sessions.UpdateProviderTokens(ctx, ws.ID, refreshed.AccessToken, refreshed.RefreshToken, expiry); err != nil {
 			return Caller{}, err
 		}
+		// The row in hand is now stale, and it is what the Caller carries: a
+		// consent call made with the token we just replaced would fail at the
+		// provider for no reason the Learner could act on.
+		ws.ProviderAccessToken = refreshed.AccessToken
 	}
 
 	if err := a.sessions.TouchWebSession(ctx, ws.ID); err != nil {
@@ -248,7 +266,60 @@ func (a *Authenticator) AuthenticateSession(ctx context.Context, cookieToken str
 	if err != nil {
 		return Caller{}, err
 	}
-	return Caller{Learner: learner, SessionID: ws.ID}, nil
+	return Caller{
+		Learner:             learner,
+		SessionID:           ws.ID,
+		ProviderAccessToken: ws.ProviderAccessToken,
+	}, nil
+}
+
+// ---------------------------------------------------------------- consent
+
+// AuthorizationDetails describes the Agent authorization a Learner has been
+// sent to the consent screen to answer.
+//
+// It lives in this package because the credential it needs is the session's,
+// not the Learner's id: the provider binds an authorization request to
+// whoever's bearer token asks about it, and that token exists only in the
+// web_sessions row resolved above.
+func (a *Authenticator) AuthorizationDetails(ctx context.Context, caller Caller, authorizationID string) (AuthorizationRequest, error) {
+	token, id, err := consentCredential(caller, authorizationID)
+	if err != nil {
+		return AuthorizationRequest{}, err
+	}
+	return a.provider.AuthorizationDetails(ctx, token, id)
+}
+
+// DecideAuthorization records the Learner's answer and returns where the
+// browser goes next. Denial returns a redirect just as approval does.
+func (a *Authenticator) DecideAuthorization(ctx context.Context, caller Caller, authorizationID string, decision Decision) (string, error) {
+	token, id, err := consentCredential(caller, authorizationID)
+	if err != nil {
+		return "", err
+	}
+	return a.provider.DecideAuthorization(ctx, token, id, decision)
+}
+
+// consentCredential checks both halves of a consent call before the provider
+// is reached: the Learner's own access token, and an id that is an id.
+//
+// An Agent's token is refused here as well as at the route, because an Agent
+// able to reach these two calls could approve itself.
+func consentCredential(c Caller, authorizationID string) (token, id string, err error) {
+	if c.ViaAgent || c.SessionID == "" || c.ProviderAccessToken == "" {
+		return "", "", apierr.Unauthenticated("Not signed in.")
+	}
+	id = strings.TrimSpace(authorizationID)
+	if id == "" {
+		return "", "", apierr.BadRequest(
+			"This page needs the `authorization_id` the identity provider put in the link that sent the Learner here.")
+	}
+	// A junk id would otherwise become a path segment in a URL built for the
+	// provider, and come back as a puzzling error from somewhere else.
+	if _, perr := uuid.Parse(id); perr != nil {
+		return "", "", apierr.BadRequest("`authorization_id` must be a UUID.")
+	}
+	return c.ProviderAccessToken, id, nil
 }
 
 // ---------------------------------------------------------------- agent

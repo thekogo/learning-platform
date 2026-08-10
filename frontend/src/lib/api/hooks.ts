@@ -7,6 +7,9 @@ import { isApiError } from "./errors";
 import { queryKeys } from "./keys";
 import type {
   AttemptHistoryResponse,
+  AuthorizationDecisionInput,
+  AuthorizationDecisionResult,
+  AuthorizationRequest,
   ConnectionStatus,
   Credentials,
   Learner,
@@ -80,6 +83,38 @@ export function useLogout() {
       queryClient.setQueryData(queryKeys.session(), null);
       queryClient.clear();
     },
+  });
+}
+
+/* ------------------------------------------------ agent authorization */
+
+/**
+ * What an Agent is asking for, for the consent screen.
+ *
+ * An authorization request is short-lived and answered once, so this never
+ * refetches on its own: re-reading it behind the Learner's back could swap the
+ * question underneath a decision they have already started making. An empty
+ * `authorizationId` disables the query, which is how a missing or malformed
+ * one in the address bar avoids a pointless request.
+ */
+export function useAuthorizationRequest(authorizationId: Uuid) {
+  return useQuery<AuthorizationRequest>({
+    queryKey: queryKeys.authorizationRequest(authorizationId),
+    queryFn: ({ signal }) => api.getAuthorizationRequest(authorizationId, signal),
+    enabled: Boolean(authorizationId),
+    staleTime: Infinity,
+    refetchOnWindowFocus: false,
+    refetchOnMount: false,
+  });
+}
+
+/**
+ * Approve or deny. Nothing is invalidated because nothing stays: both answers
+ * end with the browser leaving for the Agent's `redirect_url`.
+ */
+export function useAuthorizationDecision() {
+  return useMutation<AuthorizationDecisionResult, Error, AuthorizationDecisionInput>({
+    mutationFn: (input) => api.decideAuthorization(input),
   });
 }
 

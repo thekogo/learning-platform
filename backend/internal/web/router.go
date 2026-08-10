@@ -58,6 +58,11 @@ func (a *API) Mount(r gin.IRouter) {
 	// the Learner, and /api/connection-status, which covers the Agent.
 	in := api.Group("")
 	in.Use(a.requireSession)
+	// The consent screen is a website page like any other, so it sits behind
+	// the same session middleware: an Agent bearer token must never be able to
+	// approve an Agent.
+	in.GET("/oauth/authorization", a.getAuthorization)
+	in.POST("/oauth/authorization/decision", a.postAuthorizationDecision)
 	in.GET("/connection-status", a.connectionStatus)
 	in.GET("/roadmaps", a.listRoadmaps)
 	in.GET("/roadmaps/:id", a.getRoadmap)

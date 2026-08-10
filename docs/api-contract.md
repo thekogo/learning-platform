@@ -20,8 +20,9 @@ server-side and hands the browser an opaque session cookie.
 
 ## Configuration prerequisites
 
-Two settings live outside the code. Get either wrong and the symptom is identical and
-total: **nobody can sign in.** Neither is visible in a code review, so both are listed here.
+Five settings live outside the code. Get one of the first two wrong and the symptom is
+identical and total: **nobody can sign in.** None of them is visible in a code review, so
+they are listed here.
 
 ### 1. One apex domain — DNS
 
@@ -54,7 +55,22 @@ Hook has to stamp that exact string, and only for OAuth tokens — branch on `cl
 web-session tokens are left alone. Get it wrong and **every** Agent connection is rejected,
 with nothing visible until the first one is attempted.
 
-### 4. CORS allow-list
+### 4. Site URL and Authorization Path — Supabase OAuth Server
+
+Supabase's OAuth 2.1 server does not ship a consent screen. It validates the Agent's
+authorization request and then **redirects the Learner to a page we host**, at
+Site URL + Authorization Path, with an `authorization_id` query parameter. Set Site URL
+(Authentication → URL Configuration) to the **frontend** origin — not the API — and
+Authorization Path to `/oauth/consent`.
+
+Point it at the wrong origin and the Learner lands on a 404 in the middle of connecting an
+Agent, holding a URL that looks like ours. Nothing in either codebase can detect it.
+
+Dynamic client registration must be enabled on the same settings page. Without it a client
+cannot register itself, and the clients we care about have no way to be handed a `client_id`
+by hand.
+
+### 5. CORS allow-list
 
 A split-origin deployment needs `CORS_ALLOWED_ORIGINS` set to the frontend origin
 explicitly. A wildcard cannot carry a credentialed request, so `*` fails silently rather
@@ -76,6 +92,42 @@ Provider tokens are refreshed transparently by the session middleware when
 `provider_expires_at` is near — the frontend never sees a refresh, and there is no refresh
 endpoint. Password reset, email verification, and social sign-in are Phase 1.5; Phase 1 is
 email and password only.
+
+### Agent authorization — the consent screen
+
+The page Supabase redirects to (prerequisite 4). It is the one screen where the Learner
+decides whether an Agent may act as them, so it is part of the product, not plumbing.
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| `GET` | `/api/oauth/authorization?authorization_id=…` | What is asking, and for what. 401 if there is no session |
+| `POST` | `/api/oauth/authorization/decision` | `{authorization_id, decision}` — `approve` or `deny` |
+
+Supabase's own documentation builds this page with `supabase-js` in the browser, which would
+put a Supabase session there and mean shipping the client library. **We do not**
+([ADR-0004](./adr/0004-supabase-is-postgres-plus-an-authorization-server.md)). The two
+endpoints underneath take the *Learner's* access token, which the backend already holds in
+`web_sessions.provider_access_token`, so the same backend-for-frontend arrangement that
+covers signup and login covers consent too:
+
+```
+GET  /auth/v1/oauth/authorizations/{authorization_id}          Authorization: Bearer <learner token>
+POST /auth/v1/oauth/authorizations/{authorization_id}/consent  Authorization: Bearer <learner token>
+```
+
+Both were confirmed to exist and to demand a Learner token — `/approve` and `/deny` as
+separate paths do **not** exist. The request body of `/consent` and the exact response of the
+`GET` were not observable without a live authorization request, so the backend reads them
+defensively: unknown fields are ignored, and a field it needs but cannot find is an error
+with a message naming the field rather than a zero value passed on.
+
+The `authorization_id` is bound to a Learner by Supabase, which validates the bearer token
+itself. The backend does not second-guess that, and it must never accept an Agent token on
+these two routes — they are session routes, like the rest of `/api`.
+
+Denial is a normal outcome, not an error: Supabase still answers with a `redirect_url`
+carrying `error=access_denied` back to the Agent. The frontend sends the browser there in
+both cases and does not try to interpret it.
 
 ## Web endpoints
 
@@ -130,6 +182,16 @@ notation; the Go structs must serialise to exactly this. `?` marks a nullable fi
 Learner        { id, email?, created_at }   // GET /api/auth/session, POST /api/auth/login
 SignupResult   { learner: Learner, signed_in: boolean }      // see Auth endpoints
 ConnectionStatus { connected, last_seen_at?, client_name? }
+
+// The consent screen. `scopes` is Supabase's space-separated `scope` string split on
+// spaces — it may be empty, and the page says so rather than implying full access.
+// `already_approved` means this Learner has consented to this client before: there is
+// nothing to ask, and the page sends the browser straight to `redirect_url`.
+AuthorizationRequest { authorization_id, client_name, redirect_uri, scopes: string[],
+                       already_approved: boolean, redirect_url? }
+GET  /api/oauth/authorization          -> AuthorizationRequest
+POST /api/oauth/authorization/decision -> { redirect_url }
+// body: { authorization_id, decision: "approve" | "deny" }
 
 MilestoneProgress    { status, confidence?, completed_at? }  // status: not_started|in_progress|done
 MilestoneQuizSummary { attempt_count, latest_score?, best_score?,

@@ -15,6 +15,9 @@ import { API_BASE_URL } from "@/lib/env";
 import { ApiError, apiErrorFromResponse } from "./errors";
 import type {
   AttemptHistoryResponse,
+  AuthorizationDecisionInput,
+  AuthorizationDecisionResult,
+  AuthorizationRequest,
   Credentials,
   ConnectionStatus,
   EnrollmentResetResponse,
@@ -92,6 +95,28 @@ export const api = {
 
   /** `GET /api/auth/session` — the current Learner, or 401. */
   getSession: (signal?: AbortSignal) => request<Learner>("/auth/session", { signal }),
+
+  /* ---------------------------------------------- agent authorization */
+
+  /**
+   * `GET /api/oauth/authorization?authorization_id=…` — what is asking, and
+   * for what. A 404 means the request expired or was already answered.
+   */
+  getAuthorizationRequest: (authorizationId: Uuid, signal?: AbortSignal) =>
+    request<AuthorizationRequest>(
+      `/oauth/authorization?authorization_id=${encode(authorizationId)}`,
+      { signal },
+    ),
+
+  /**
+   * `POST /api/oauth/authorization/decision` — `approve` or `deny`. Both
+   * answers come back with a `redirect_url` back to the Agent.
+   */
+  decideAuthorization: (input: AuthorizationDecisionInput) =>
+    request<AuthorizationDecisionResult>("/oauth/authorization/decision", {
+      method: "POST",
+      body: input,
+    }),
 
   /* ------------------------------------------------------------- data */
 

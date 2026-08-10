@@ -54,6 +54,23 @@ collapses the app back to the sign-in screen — there are no route guards.
 If the API is on another origin it must send `Access-Control-Allow-Credentials: true` and an
 explicit allowed origin.
 
+### The consent screen
+
+`/oauth/consent` is where Supabase's OAuth server sends a Learner when an Agent asks to
+connect — it has no consent UI of its own. Set **Site URL** to this frontend's origin and
+**Authorization Path** to `/oauth/consent` (api-contract.md, prerequisite 4), or the Learner
+lands on a 404 mid-connection holding a URL that looks like ours.
+
+It is gated by the same `<AuthGate>` as every other route, which swaps the tree rather than
+navigating — so signing in from there leaves the Learner on the same URL with the
+`authorization_id` intact. Approving and denying both end in
+`window.location.assign(redirect_url)`: the address belongs to the Agent, not to this app,
+so the Next.js router is never used for it.
+
+In mock mode there is no OAuth server to mint an `authorization_id`, so the screen offers
+the three the mock backend knows: one asking with scopes, one asking with none, and one
+already approved. Any other id is a 404, which is what expired looks like.
+
 ## Wire types are canonical
 
 `src/lib/api/types.ts` is the agreed shape of every response; the contract was updated to

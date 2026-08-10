@@ -15,6 +15,8 @@ import { HttpResponse, delay, http } from "msw";
 
 import type {
   AttemptHistoryItem,
+  AuthorizationDecisionInput,
+  AuthorizationRequest,
   Confidence,
   Credentials,
   MarkedAnswer,
@@ -27,6 +29,7 @@ import type {
   RoadmapSummary,
   SubmitAttemptInput,
 } from "@/lib/api/types";
+import { findMockAuthorization, mockDecisionRedirect } from "./authorizations";
 import { MOCK_ROADMAPS, findMilestone, findRoadmap, type MockQuestion } from "./content";
 import {
   attemptsFor,
@@ -187,6 +190,72 @@ export const handlers = [
     const denied = unauthenticated();
     if (denied) return denied;
     return HttpResponse.json(currentLearner());
+  }),
+
+  /* ------------------------------------------ agent authorization ---
+   * Supabase validates the Agent's request and redirects the Learner to
+   * /oauth/consent with an `authorization_id`. Both routes underneath are
+   * session routes: an Agent token is never accepted here, which from the
+   * frontend's side simply means they 401 like everything else.
+   */
+
+  http.get(`${BASE}/oauth/authorization`, async ({ request }) => {
+    const denied = unauthenticated();
+    if (denied) return denied;
+    await think();
+
+    const authorizationId = new URL(request.url).searchParams.get("authorization_id") ?? "";
+    if (!authorizationId) {
+      return fail(400, "bad_request", "`authorization_id` is required.");
+    }
+
+    const found = findMockAuthorization(authorizationId);
+    // Unknown, expired and already-answered are one case on the wire.
+    if (!found) {
+      return fail(
+        404,
+        "not_found",
+        "That authorization request has expired or has already been answered.",
+      );
+    }
+
+    const body: AuthorizationRequest = {
+      authorization_id: found.authorization_id,
+      client_name: found.client_name,
+      redirect_uri: found.redirect_uri,
+      scopes: found.scopes,
+      already_approved: found.already_approved,
+      redirect_url: found.redirect_url,
+    };
+    return HttpResponse.json(body);
+  }),
+
+  http.post(`${BASE}/oauth/authorization/decision`, async ({ request }) => {
+    const denied = unauthenticated();
+    if (denied) return denied;
+    await think();
+
+    const body = (await request.json().catch(() => ({}))) as Partial<AuthorizationDecisionInput>;
+    const decision = body.decision;
+    if (decision !== "approve" && decision !== "deny") {
+      return fail(400, "bad_request", "`decision` must be approve or deny.");
+    }
+
+    const found = findMockAuthorization(body.authorization_id ?? "");
+    if (!found) {
+      return fail(
+        404,
+        "not_found",
+        "That authorization request has expired or has already been answered.",
+      );
+    }
+
+    // Approving is the moment an Agent gains access, so the demo shows the
+    // consequence: the connection the Connect page watches for goes live.
+    if (decision === "approve") simulateAgentConnected(found.client_name);
+
+    // A denial is answered, not refused — same shape, different query string.
+    return HttpResponse.json({ redirect_url: mockDecisionRedirect(found, decision) });
   }),
 
   /* ------------------------------------------------------------ learner */

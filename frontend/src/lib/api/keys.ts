@@ -3,6 +3,8 @@ import type { Uuid } from "./types";
 /** One place where every cache key is spelled, so invalidation is not guesswork. */
 export const queryKeys = {
   session: () => ["auth", "session"] as const,
+  authorizationRequest: (authorizationId: Uuid) =>
+    ["oauth", "authorization", authorizationId] as const,
   connectionStatus: () => ["connection-status"] as const,
   roadmaps: () => ["roadmaps"] as const,
   roadmap: (roadmapId: Uuid) => ["roadmaps", roadmapId] as const,

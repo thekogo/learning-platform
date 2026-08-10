@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/thekogo/learning-platform/backend/internal/apierr"
 	"github.com/thekogo/learning-platform/backend/internal/domain"
 	"github.com/thekogo/learning-platform/backend/internal/identity"
 	"github.com/thekogo/learning-platform/backend/internal/store"
@@ -232,11 +233,34 @@ type Provider struct {
 	Refreshes int
 	// SignedOut records the access tokens passed to SignOut.
 	SignedOut []string
+	// Authorizations is what the OAuth server will say about each pending
+	// authorization id. An id that is absent is unknown, exactly as an expired
+	// one is.
+	Authorizations map[string]identity.AuthorizationRequest
+	// ConsentUnavailable makes both consent calls fail the way an unreachable
+	// provider does.
+	ConsentUnavailable bool
+	// ConsentTokens records the access token each consent call was made with,
+	// so a test can prove it was the session's and not the anon key's.
+	ConsentTokens []string
+	// Decisions records every answer the fake was asked to record.
+	Decisions []RecordedDecision
 	next      int
 }
 
+// A RecordedDecision is one call to DecideAuthorization.
+type RecordedDecision struct {
+	AuthorizationID string
+	Decision        identity.Decision
+}
+
 // NewProvider returns a Provider with no accounts.
-func NewProvider() *Provider { return &Provider{Accounts: map[string]string{}} }
+func NewProvider() *Provider {
+	return &Provider{
+		Accounts:       map[string]string{},
+		Authorizations: map[string]identity.AuthorizationRequest{},
+	}
+}
 
 // ErrRejected is what the fake provider returns for bad credentials.
 var ErrRejected = errors.New("invalid credentials")
@@ -285,6 +309,53 @@ func (p *Provider) SignOut(_ context.Context, accessToken string) error {
 	defer p.mu.Unlock()
 	p.SignedOut = append(p.SignedOut, accessToken)
 	return nil
+}
+
+// AuthorizationDetails implements identity.Provider.
+func (p *Provider) AuthorizationDetails(_ context.Context, accessToken, authorizationID string) (identity.AuthorizationRequest, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	request, err := p.authorization(accessToken, authorizationID)
+	if err != nil {
+		return identity.AuthorizationRequest{}, err
+	}
+	return request, nil
+}
+
+// DecideAuthorization implements identity.Provider. The redirect it returns is
+// shaped like the provider's: the same target either way, telling the Agent
+// what happened.
+func (p *Provider) DecideAuthorization(_ context.Context, accessToken, authorizationID string, decision identity.Decision) (string, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	request, err := p.authorization(accessToken, authorizationID)
+	if err != nil {
+		return "", err
+	}
+	p.Decisions = append(p.Decisions, RecordedDecision{AuthorizationID: authorizationID, Decision: decision})
+	if decision == identity.DecisionDeny {
+		return request.RedirectURI + "?error=access_denied", nil
+	}
+	return request.RedirectURI + "?code=fake-authorization-code", nil
+}
+
+func (p *Provider) authorization(accessToken, authorizationID string) (identity.AuthorizationRequest, error) {
+	if p.ConsentUnavailable {
+		return identity.AuthorizationRequest{}, apierr.Unavailable("The identity provider could not be reached.")
+	}
+	p.ConsentTokens = append(p.ConsentTokens, accessToken)
+	request, ok := p.Authorizations[authorizationID]
+	if !ok {
+		return identity.AuthorizationRequest{}, apierr.NotFound(
+			"That authorization request is unknown or has expired. Start connecting the Agent again.")
+	}
+	if request.AuthorizationID == "" {
+		request.AuthorizationID = authorizationID
+	}
+	if request.Scopes == nil {
+		request.Scopes = []string{}
+	}
+	return request, nil
 }
 
 func (p *Provider) issue(email string) identity.ProviderSession {

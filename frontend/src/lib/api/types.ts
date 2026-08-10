@@ -63,6 +63,54 @@ export interface SignupResult {
   signed_in: boolean;
 }
 
+/* ---------------------------------------------------- agent authorization */
+
+/**
+ * `GET /api/oauth/authorization?authorization_id=…` — the consent screen.
+ *
+ * Supabase's OAuth server has no consent UI of its own: it validates the
+ * Agent's request and redirects the Learner here with an `authorization_id`.
+ * The Go backend looks it up with the Learner's own token, so this is a session
+ * route like the rest of `/api` — there is no `supabase-js` in this frontend
+ * and no Supabase session in the browser (ADR-0004).
+ *
+ * `scopes` is Supabase's space-separated `scope` string split on spaces. It may
+ * be empty, and the screen says so rather than implying full access.
+ *
+ * `already_approved` means this Learner has consented to this client before:
+ * there is nothing to ask, and `redirect_url` is where the browser goes.
+ */
+export interface AuthorizationRequest {
+  authorization_id: Uuid;
+  client_name: string;
+  redirect_uri: string;
+  scopes: string[];
+  already_approved: boolean;
+  /** Present when `already_approved` is true. Null while a decision is owed. */
+  redirect_url: string | null;
+}
+
+/** Denial is a normal outcome, not an error — both answers end in a redirect. */
+export type AuthorizationDecision = "approve" | "deny";
+
+/** The body of `POST /api/oauth/authorization/decision`. */
+export interface AuthorizationDecisionInput {
+  authorization_id: Uuid;
+  decision: AuthorizationDecision;
+}
+
+/**
+ * `POST /api/oauth/authorization/decision`.
+ *
+ * The URL belongs to the Agent, not to this app, so the browser is sent there
+ * with `window.location.assign` rather than by the Next.js router. A denial
+ * carries `error=access_denied` on the same field; the frontend does not read
+ * it, it only follows it.
+ */
+export interface AuthorizationDecisionResult {
+  redirect_url: string;
+}
+
 /* ------------------------------------------------------------------ learner */
 
 /** `GET /api/connection-status`. */
