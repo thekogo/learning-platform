@@ -289,6 +289,10 @@ func TestProtectedResourceMetadata(t *testing.T) {
 			if err := json.Unmarshal(rec.Body.Bytes(), &doc); err != nil {
 				t.Fatal(err)
 			}
+			raw := map[string]any{}
+			if err := json.Unmarshal(rec.Body.Bytes(), &raw); err != nil {
+				t.Fatal(err)
+			}
 			if doc.Resource != testResource {
 				t.Errorf("resource = %q, want %q", doc.Resource, testResource)
 			}
@@ -297,6 +301,15 @@ func TestProtectedResourceMetadata(t *testing.T) {
 			}
 			if len(doc.BearerMethods) == 0 {
 				t.Error("bearer_methods_supported should say how to present the token")
+			}
+			// No scopes, on purpose. A client that reads a scope from here asks
+			// the authorization server for it, and Supabase refuses anything
+			// outside its own OIDC set with `unsupported scope` — killing the
+			// flow before the consent screen. Advertising one we invented was
+			// measured doing exactly that. Access is all-or-nothing anyway, so
+			// there is no scope to name.
+			if _, present := raw["scopes_supported"]; present {
+				t.Errorf("scopes_supported must not be advertised: %v", raw["scopes_supported"])
 			}
 		})
 	}

@@ -139,12 +139,18 @@ func (s *Server) serverFor(r *http.Request) *mcp.Server {
 // where to get a token.
 func (s *Server) protectedResource(c *gin.Context) {
 	c.Header("Access-Control-Allow-Origin", "*")
+	// Deliberately no `scopes_supported`. RFC 9728 makes it optional, and this
+	// document advertised `learning-platform` until a real client was pointed at
+	// it: a client that reads that list and asks the authorization server for
+	// the scope is refused with `invalid_request: unsupported scope`, before the
+	// consent screen is ever reached. Measured against the live project.
+	//
+	// Supabase's OAuth server accepts only its own OIDC scopes, and access here
+	// is all-or-nothing anyway (Q12) — so there is no scope to name. Saying
+	// nothing is both true and the only thing that works.
 	doc := gin.H{
 		"resource":                 s.opts.ResourceURL,
 		"bearer_methods_supported": []string{"header"},
-		// Supabase's OAuth server has no scope management yet, so the single
-		// all-or-nothing scope is forced rather than chosen (phase-0-findings).
-		"scopes_supported": []string{"learning-platform"},
 	}
 	// Advertising an empty authorization server would send an Agent nowhere;
 	// leaving the field out at least says so honestly.

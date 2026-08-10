@@ -332,10 +332,16 @@ Expect:
 {
   "resource": "https://api.example.com/mcp",
   "bearer_methods_supported": ["header"],
-  "scopes_supported": ["learning-platform"],
-  "authorization_servers": ["https://<ref>.supabase.co"]
+  "authorization_servers": ["https://<ref>.supabase.co/auth/v1"]
 }
 ```
+
+**No `scopes_supported`, and that is deliberate.** RFC 9728 makes it optional. It used to
+advertise `learning-platform`, and a client that reads a scope here asks the authorization
+server for it — Supabase refuses anything outside its own OIDC set with
+`invalid_request: unsupported scope`, which kills the flow before the consent screen and
+names the scope rather than the cause. Access is all-or-nothing anyway (Q12), so there is
+nothing to name.
 
 If `authorization_servers` is **absent**, `OAUTH_AUTHORIZATION_SERVER` and `SUPABASE_URL`
 are both unset — the backend omits the field rather than advertising an empty string, so
@@ -359,9 +365,9 @@ Run 2026-08-10; results in [phase-0-findings](./phase-0-findings.md). In short:
   indicators are better than a static `aud`, and ADR-0004's exit path gets shorter. Record it
   rather than acting on it mid-verification.
 - `scopes_supported` is **not** empty as predicted — it is the OIDC set (`openid`, `profile`,
-  `email`, `phone`, `offline_access`), and `learning-platform` is not on it. The open
-  question is whether a client that reads our RFC 9728 `scopes_supported` and asks Supabase
-  for that scope is refused. Check it on the first real flow.
+  `email`, `phone`, `offline_access`), and `learning-platform` was not on it. Asking for our
+  invented scope was measured being refused with `invalid_request: unsupported scope`, so we
+  no longer advertise one at all.
 - `registration_endpoint` is **absent because DCR is disabled**, not because it is missing.
   `POST /auth/v1/oauth/clients/register` answers 403
   `oauth_dynamic_client_registration_disabled`. Enable it in the dashboard; without it every
