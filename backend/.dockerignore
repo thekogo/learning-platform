@@ -1,0 +1,4 @@
+# The build only needs the module and its source.
+.env
+.env.*
+*_test.go

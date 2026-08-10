@@ -76,7 +76,12 @@ func run(log *slog.Logger) error {
 	if len(cfg.CORSAllowedOrigins) > 0 {
 		router.Use(web.CORS(cfg.CORSAllowedOrigins))
 	}
-	router.GET("/healthz", func(c *gin.Context) {
+	// `/health`, not `/healthz`. Google's frontend swallows `/healthz` before it
+	// reaches Cloud Run — measured on the deployed service, where `/healthz`
+	// answered a Google 404 page with no `Server` header while `/health`,
+	// `/livez`, `/readyz` and every other path reached this router. A health
+	// check that works locally and 404s in production is worse than none.
+	router.GET("/health", func(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"status": "ok", "database": databaseReady})
 	})
 

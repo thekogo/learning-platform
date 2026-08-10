@@ -50,14 +50,16 @@ them before running anything else.
 | 0.3 | **Asymmetric JWT signing keys** on the Supabase project (ES256 or RS256), not the legacy HS256 shared secret | `internal/identity/jwt.go` accepts only `RS256/384/512` and `ES256/384/512`. An HS256 project fails *every* Agent token with "not valid", and no amount of JWKS configuration helps. |
 | 0.4 | **Custom Access Token Hook** stamping `aud` with `PUBLIC_BASE_URL + "/mcp"` | Supabase has no RFC 8707 resource indicators; this hook is the entire audience binding. Without it every Agent token is refused, after a successful OAuth consent — the worst possible place to fail. |
 | 0.5 | **Email confirmation off** for Phase 1 | Phase 1 is email and password only. With confirmation on, signup returns no session and `signed_in` is `false`; that path works but there is no confirmation UI to finish it. |
-| 0.6 | **`DATABASE_URL`** set | Otherwise `/healthz` reports `"database": false` and every data route answers 503. |
+| 0.6 | **`DATABASE_URL`** set | Otherwise `/health` reports `"database": false` and every data route answers 503. |
 | 0.7 | **Dynamic client registration enabled** (Authentication → OAuth Server) | Off, `POST /auth/v1/oauth/clients/register` answers 403 and no Agent can register itself. There is no way to hand a client id to Claude Code by hand. |
 | 0.8 | **Site URL points at the frontend**, Authorization Path is `/oauth/consent`, and that page exists | Supabase ships no consent screen; it redirects the Learner to ours. Wrong origin or missing page means a 404 in the middle of connecting an Agent, at a URL that looks like ours. |
 
 Quick check that the process agrees with you:
 
 ```bash
-curl -s "$API/healthz" | jq
+# `/health`, not `/healthz`: Google's frontend swallows `/healthz` before Cloud Run
+# ever sees it, and answers its own 404 page. Measured on the deployed service.
+curl -s "$API/health" | jq
 # expect: { "status": "ok", "database": true }
 ```
 
