@@ -1,10 +1,9 @@
 # Backend verification checklist
 
-Everything the Go backend does against Supabase is written blind. There has never been a
-live project, so `internal/identity/supabase.go` — the hand-rolled Auth proxy — is exercised
-only by a fake, and the `aud` binding from [phase-0-findings](./phase-0-findings.md) was
-reasoned about rather than observed. This is the list to work down the first time a real
-project exists.
+Everything the Go backend does against Supabase was written blind, against a fake, before any
+project existed. This is the list to work down once one does — and the parts of it that have
+been run are marked below rather than deleted, because a runbook that only records its
+successes is no use the second time.
 
 **The order is the order things will fail in.** Each step depends on the ones above it, so a
 failure at step 5 is almost always a lie about step 3. Do not skip ahead: a broken JWKS
@@ -12,11 +11,16 @@ looks exactly like a broken OAuth flow from the client's end.
 
 Terms are as defined in [CONTEXT.md](../CONTEXT.md).
 
-> **Partly run, 2026-08-10.** A project exists (`haeppzmaywtotctudpeg`). Step 1 and the whole
-> of step 2 pass; the authorization-server half of 5.1 is done. What was measured — including
-> a duplicate-signup trap that step 2.5 only half anticipated — is in
-> [phase-0-findings](./phase-0-findings.md). Everything from step 3 on needs a deployed
-> backend and is untouched.
+> **Partly run, 2026-08-10.** A project exists (`haeppzmaywtotctudpeg`). Steps 1, 2 and 4
+> pass, along with the authorization-server half of 5.1 and the `sub` check from 5.4: the
+> whole OAuth flow was driven from a terminal once dynamic client registration was on, so the
+> `aud` hook is confirmed — including that it survives a token refresh — and the Agent and
+> the website resolve to the same subject. It also found that `authorization_id` is **not** a
+> UUID, which both halves of our own code had been refusing. All of it is in
+> [phase-0-findings](./phase-0-findings.md).
+>
+> What is left needs a deployed backend: step 3, and the parts of 5 and 6 that involve our
+> own service.
 
 ## Conventions for this document
 

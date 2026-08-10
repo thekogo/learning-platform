@@ -77,11 +77,11 @@ type MarkedAnswerView struct {
 	// hand every answer in a rewritten Attempt the same value, which is worse
 	// than absent for anything keying off it.
 	QuestionID    *string `json:"question_id"`
-	Ordinal       int    `json:"ordinal"`
-	IsCorrect     bool   `json:"is_correct"`
-	Given         string `json:"given"`
-	CorrectAnswer string `json:"correct_answer"`
-	Explanation   string `json:"explanation"`
+	Ordinal       int     `json:"ordinal"`
+	IsCorrect     bool    `json:"is_correct"`
+	Given         string  `json:"given"`
+	CorrectAnswer string  `json:"correct_answer"`
+	Explanation   string  `json:"explanation"`
 }
 
 // A MarkedAttempt is a marked Attempt, whether just submitted or read back.

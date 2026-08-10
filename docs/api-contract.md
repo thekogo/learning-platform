@@ -120,11 +120,16 @@ GET  /auth/v1/oauth/authorizations/{authorization_id}          Authorization: Be
 POST /auth/v1/oauth/authorizations/{authorization_id}/consent  Authorization: Bearer <learner token>
 ```
 
-Both were confirmed to exist and to demand a Learner token — `/approve` and `/deny` as
-separate paths do **not** exist. The request body of `/consent` and the exact response of the
-`GET` were not observable without a live authorization request, so the backend reads them
-defensively: unknown fields are ignored, and a field it needs but cannot find is an error
-with a message naming the field rather than a zero value passed on.
+Both have been run against the live project — `/approve` and `/deny` as separate paths do
+**not** exist, `/consent` takes `{"action": "approve" | "deny"}`, and it answers
+`{"redirect_url": "…"}`. The `GET` returns the client under `client.name`, the redirect URI
+at the top level, and scopes as a space-separated `scope` string. The backend still reads all
+of it defensively: unknown fields are ignored, and a field it needs but cannot find is an
+error naming the field rather than a zero value passed on.
+
+**`authorization_id` is not a UUID.** The provider mints 32 characters of lowercase base32.
+Both sides originally validated it as a UUID and would have refused every real consent link;
+what is checked now is only that it cannot escape its path segment.
 
 The `authorization_id` is bound to a Learner by Supabase, which validates the bearer token
 itself. The backend does not second-guess that, and it must never accept an Agent token on

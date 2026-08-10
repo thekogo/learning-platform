@@ -61,23 +61,31 @@ always-present in TypeScript — while being used as a React key in two places.
 and nothing is deployed. The Auth proxy has now been checked against live Supabase, but
 every route in `internal/web` still answers only to tests.
 
-**The OAuth flow has never run.** Phase 0 measured the protocol shape; consent, token
-issuance, and the `aud` binding have not been exercised once.
+**Our own consent screen has never met a real authorization.** Every other party in the OAuth
+flow now has — registration, authorize, approve, code exchange, refresh, and the `aud` the
+hook stamps — but all of that was driven with curl. The screen itself, and the two endpoints
+behind it, have only ever answered their tests.
 
 ## Next steps, in order
 
 1. ~~**Commit.**~~ ~~**Create the Supabase project.**~~ ~~**Build the consent screen.**~~
    ~~**Diff `types.ts` against the Go structs.**~~ Done.
-2. **Two dashboard settings are left**, and neither has an API:
-   - **Dynamic client registration** (Authentication → OAuth Server). Still off — checked.
-     `POST /auth/v1/oauth/clients/register` answers 403, so no Agent can register itself and
-     there is no way to hand Claude Code a client id by hand.
-   - **Site URL and Authorization Path** (`/oauth/consent`), which need the domain below.
+2. **One dashboard setting is left:** **Site URL and Authorization Path**
+   (`/oauth/consent`), which need the domain below. It currently points at
+   `http://localhost:3000`, which is the default and not a deliberate choice.
 
-   Email confirmation is off and the access-token hook is wired; both were verified against
-   the live project, and turning confirmation off closed the orphan-Learner trap on its own —
-   a duplicate signup now answers 422 `user_already_exists`, which the proxy maps to a
-   conflict.
+   Email confirmation off, the access-token hook, and dynamic client registration are all
+   done and all verified against the live project. Turning confirmation off closed the
+   orphan-Learner trap on its own — a duplicate signup answers 422 `user_already_exists`,
+   which the proxy now maps to a conflict.
+
+   **The whole OAuth flow has been run**, from a terminal, end to end: a client registered
+   itself, an authorization was approved, the code was exchanged, and the token came back
+   carrying the `aud` the hook stamped — and still carrying it after a refresh. The Agent and
+   the website resolve to the same `sub`, which is what the product rests on. It also found
+   that `authorization_id` is not a UUID and that both halves of our own code were refusing
+   every real consent link; both are fixed. See
+   [phase-0-findings](./docs/phase-0-findings.md).
 3. **Register a domain and put both halves under one apex** — `app.` on Firebase Hosting,
    `api.` mapped to Cloud Run (prerequisite 1). Skip this and the session cookie is never
    sent and nobody can sign in, on any deployment. This is what everything else waits on.
@@ -85,19 +93,22 @@ issuance, and the `aud` binding have not been exercised once.
    points at it. Then set the audience the hook stamps, which cannot be known until the API
    has a URL:
    ```sql
-   alter database postgres set app.mcp_token_audience = 'https://api.example.com/mcp';
+   insert into public.mcp_token_audience (audience)
+   values ('https://api.example.com/mcp')
+   on conflict (id) do update set audience = excluded.audience, updated_at = now();
    ```
 5. **Work down [the verification checklist](./docs/backend-verification-checklist.md)** from
-   step 3. Steps 1 and 2 already pass. Step 3.1 (transparent refresh — age
-   `provider_expires_at` in SQL or you wait an hour to see it) is the next place it will
-   break. Step 5.4 is a stop-everything check: two `learners` rows for one person means the
-   OAuth and password flows issue different subjects, which breaks the product's premise.
+   step 3. Steps 1, 2 and 4 already pass, as do the parts of 5 that are Supabase's alone.
+   Step 3.1 (transparent refresh — age `provider_expires_at` in SQL or you wait an hour to
+   see it) is the next place it will break. The `sub` half of step 5.4 is settled; the other
+   half is not, and two `learners` rows for one person still means stop everything.
 6. **Switch the frontend to `NEXT_PUBLIC_API_MODE=live`** and drive it against the real
    backend. The types now match the Go structs by inspection; this is where that gets tested.
-7. **Connect a real Claude Code to the real `/mcp`**, and deny once before approving. Watch
-   the scopes on the consent screen: our RFC 9728 document advertises `learning-platform`,
-   which is not on the list Supabase advertises, and if a client asks for it the flow fails
-   with `invalid_scope` before the screen even renders.
+7. **Connect a real Claude Code to the real `/mcp`**, and deny once before approving. This is
+   the first time our own consent screen meets a real authorization; every other party in the
+   flow has now been exercised. Watch the scopes on it: our RFC 9728 document advertises
+   `learning-platform`, which is not on the list Supabase advertises, and if a client asks
+   for it the flow may fail with `invalid_scope` before the screen even renders.
 8. **Also verify the `resource` parameter** while a real project exists: if the authorization
    server starts advertising RFC 8707 support, record it in phase-0-findings as a material
    change rather than acting on it mid-verification.

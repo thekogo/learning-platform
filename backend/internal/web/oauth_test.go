@@ -17,9 +17,13 @@ import (
 // is not an error.
 
 const (
-	pendingAuthorizationID  = "11111111-1111-4111-8111-111111111111"
-	approvedAuthorizationID = "22222222-2222-4222-8222-222222222222"
-	unknownAuthorizationID  = "33333333-3333-4333-8333-333333333333"
+	// The shape the live project actually mints: 32 characters of lowercase
+	// base32, not a UUID. Measured by running a real authorization request —
+	// the first version of this code demanded a UUID and would have refused
+	// every genuine consent link before it reached the provider.
+	pendingAuthorizationID  = "bwtcylrnjulu27gyw67mpzvnkmyzfuqs"
+	approvedAuthorizationID = "hs4mn3qd7kx2vbjf6ptzcygw5lae8r9u"
+	unknownAuthorizationID  = "zzzz1111aaaa2222bbbb3333cccc4444"
 	agentRedirectURI        = "https://agent.example.com/callback"
 )
 
@@ -253,7 +257,7 @@ func TestConsentRejectsBadInput(t *testing.T) {
 		{"no authorization_id", func(h authHarness, c *http.Cookie) *httptest.ResponseRecorder {
 			return h.get(t, "/api/oauth/authorization", c)
 		}, http.StatusBadRequest},
-		{"authorization_id is not a UUID", func(h authHarness, c *http.Cookie) *httptest.ResponseRecorder {
+		{"authorization_id could escape its path segment", func(h authHarness, c *http.Cookie) *httptest.ResponseRecorder {
 			return h.get(t, "/api/oauth/authorization?authorization_id=../../logout", c)
 		}, http.StatusBadRequest},
 		{"unknown authorization_id", func(h authHarness, c *http.Cookie) *httptest.ResponseRecorder {

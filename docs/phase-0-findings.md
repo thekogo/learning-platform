@@ -123,10 +123,68 @@ A Learner's access token is precisely what the backend already keeps in
 do, and no Supabase code reaches the browser. The contract is in
 [api-contract.md](./api-contract.md).
 
-What could not be observed without a live authorization request: the exact response body of
-the `GET`, and the request body of `/consent` — `{"action":"approve"}` is inferred from the
-JavaScript client's shape, not measured. Both are read defensively until step 5 of the
-checklist runs them for real.
+### The whole OAuth flow, run for real — 2026-08-10
+
+With dynamic client registration enabled, all of it could be driven from a terminal: register
+a client, start an authorization, approve it, exchange the code, refresh the token. No
+deployment needed, because every party except our own two endpoints is Supabase.
+
+**The inferences were right. The validation was not.**
+
+`{"action":"approve"}` is correct, and `/consent` answers `{"redirect_url": "…"}`. The details
+response is:
+
+```json
+{ "authorization_id": "bwtcylrnjulu27gyw67mpzvnkmyzfuqs",
+  "redirect_uri": "http://localhost:9999/callback",
+  "client": { "id": "…", "name": "registration probe" },
+  "user":   { "id": "…", "email": "…" },
+  "scope":  "openid email" }
+```
+
+Every field the backend needed was found — the client name under the second spelling it
+tries, `client.name`; `redirect_uri` at the top level; `scope` as a space-separated string;
+and no `redirect_url`, so a pending request does not read as already approved. Defensive
+reading paid for itself.
+
+**But `authorization_id` is not a UUID.** It is 32 characters of lowercase base32. Both sides
+validated it as a UUID — the backend refused it before calling the provider, the frontend
+showed "the address is incomplete" — so **every genuine consent link would have been rejected
+by our own code**, on both halves, with an error blaming the Learner's address. Nothing short
+of running the flow would have found it: the id never appears in any documentation.
+
+Now checked for what actually matters — that it cannot escape its path segment — and the
+fixtures on both sides use a real id.
+
+**The `aud` hook works, and survives a refresh.** An Agent token issued through the flow:
+
+```json
+{ "iss": "https://<ref>.supabase.co/auth/v1",
+  "aud": "https://api.verification.invalid/mcp",   ← stamped by the hook
+  "sub": "35df7fa2-…", "client_id": "ba78609b-…", "role": "authenticated" }
+```
+
+and after `grant_type=refresh_token` the `aud` and `client_id` are both still there. That is
+the design decision from spike 1 confirmed under the condition it was made for: branching on
+`authentication_method` instead would have dropped the audience at the first refresh and
+killed the connection an hour in.
+
+**`sub` is the same in both flows.** The account signed up through the password endpoint and
+the account behind the Agent token have identical `sub` values — which is
+[checklist step 5.4](./backend-verification-checklist.md)'s stop-everything check, and the
+premise the whole product rests on, settled before a Learner row has ever been written.
+
+**The audience cannot live in a database setting.** The hook first read
+`current_setting('app.mcp_token_audience')`, to be set with `alter database postgres set …`.
+Supabase refuses it — `permission denied to set parameter` — and the role-level form too:
+`"supabase_auth_admin" is a reserved role, only superusers can modify it`. It is a one-row
+table now, read by the hook and readable by `supabase_auth_admin` alone. Empty, the hook
+still stamps nothing, so the fail-closed behaviour is unchanged.
+
+Incidental: **Site URL defaults to `http://localhost:3000`** and Authorization Path is
+already `/oauth/consent`, so a project fresh out of the box redirects consent at a developer
+machine. The token endpoint takes form-encoded parameters, not JSON, and returns an
+`id_token` alongside the access and refresh tokens.
 
 ### The Auth REST wire format — checklist step 2, all of it
 

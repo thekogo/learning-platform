@@ -23,8 +23,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/google/uuid"
-
 	"github.com/thekogo/learning-platform/backend/internal/apierr"
 	"github.com/thekogo/learning-platform/backend/internal/domain"
 	"github.com/thekogo/learning-platform/backend/internal/store"
@@ -316,10 +314,40 @@ func consentCredential(c Caller, authorizationID string) (token, id string, err 
 	}
 	// A junk id would otherwise become a path segment in a URL built for the
 	// provider, and come back as a puzzling error from somewhere else.
-	if _, perr := uuid.Parse(id); perr != nil {
-		return "", "", apierr.BadRequest("`authorization_id` must be a UUID.")
+	//
+	// Not a UUID check, which is what this was first written as. Supabase mints
+	// these as 32 characters of lowercase base32 — measured against the live
+	// project, by running an authorization request — so demanding a UUID
+	// rejected every real request before it reached the provider. What is
+	// actually needed is that the id cannot escape its path segment, so the
+	// rule is the URL-unreserved set and a sane length, and nothing about shape.
+	if !isOpaqueID(id) {
+		return "", "", apierr.BadRequest(
+			"`authorization_id` is not one the identity provider would have issued.")
 	}
 	return c.ProviderAccessToken, id, nil
+}
+
+// maxOpaqueIDLength is generous: the provider's ids are 32 characters, and the
+// point of the bound is only to refuse something that was never an id.
+const maxOpaqueIDLength = 128
+
+// isOpaqueID reports whether s is safe to place in a URL path without meaning
+// anything else — RFC 3986's unreserved set, which no provider id needs to
+// exceed and which contains no separator, no `.` run, and no escape.
+func isOpaqueID(s string) bool {
+	if len(s) > maxOpaqueIDLength {
+		return false
+	}
+	for _, r := range s {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
+		case r == '-', r == '_', r == '.', r == '~':
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 // ---------------------------------------------------------------- agent

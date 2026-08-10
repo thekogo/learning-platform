@@ -25,7 +25,7 @@ export interface MockAuthorization extends AuthorizationRequest {
 export const MOCK_AUTHORIZATIONS: MockAuthorization[] = [
   {
     label: "Asking, with scopes",
-    authorization_id: "9c3f1a80-0001-4c00-b000-000000000001",
+    authorization_id: "bwtcylrnjulu27gyw67mpzvnkmyzfuqs",
     client_name: "Claude Code",
     redirect_uri: "https://claude.ai/api/mcp/auth_callback",
     scopes: ["roadmaps:read", "roadmaps:write", "progress:read"],
@@ -39,7 +39,7 @@ export const MOCK_AUTHORIZATIONS: MockAuthorization[] = [
      * screen must say that plainly rather than render an empty list.
      */
     label: "Asking, no scopes",
-    authorization_id: "9c3f1a80-0002-4c00-b000-000000000002",
+    authorization_id: "hs4mn3qd7kx2vbjf6ptzcygw5lae8r9u",
     client_name: "Cursor",
     redirect_uri: "https://cursor.com/oauth/callback",
     scopes: [],
@@ -48,7 +48,7 @@ export const MOCK_AUTHORIZATIONS: MockAuthorization[] = [
   },
   {
     label: "Already approved",
-    authorization_id: "9c3f1a80-0003-4c00-b000-000000000003",
+    authorization_id: "3jd8qkxw5nzt7ym2rvbc6phf4slg9ea1",
     client_name: "Claude Desktop",
     redirect_uri: "https://claude.ai/api/mcp/auth_callback",
     scopes: [],

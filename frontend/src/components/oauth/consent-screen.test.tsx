@@ -9,7 +9,7 @@ import { server } from "@/test/setup";
 import { renderWithProviders, seedSignedInEmpty } from "@/test/utils";
 
 const [WITH_SCOPES, NO_SCOPES, ALREADY_APPROVED] = MOCK_AUTHORIZATIONS;
-const UNKNOWN_ID = "9c3f1a80-9999-4c00-b000-000000000999";
+const UNKNOWN_ID = "zzzz1111aaaa2222bbbb3333cccc4444";
 
 /*
  * Approving or denying ends by leaving this app for the Agent's redirect_uri,
@@ -174,9 +174,11 @@ describe("Agent consent screen", () => {
     expect(sentTo).not.toHaveBeenCalled();
   });
 
+  // Not "is not a UUID": the provider mints base32, so the only thing worth
+  // refusing here is something that could not be an id in a URL at all.
   it("explains itself when the authorization_id is not an id at all", async () => {
     seedSignedInEmpty();
-    renderWithProviders(<ConsentScreen authorizationId="not-a-uuid" />);
+    renderWithProviders(<ConsentScreen authorizationId="../../logout?x=1" />);
 
     expect(
       await screen.findByRole("heading", { name: /there is no request to approve here/i }),

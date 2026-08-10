@@ -15,23 +15,32 @@ Apply order, once per project, after `migrations/`:
 | [`data_api_lockdown.sql`](./data_api_lockdown.sql) | Takes PostgREST away from `anon` and `authenticated` |
 | [`custom_access_token_hook.sql`](./custom_access_token_hook.sql) | Stamps `aud` on Agent tokens — prerequisite 0.4 |
 
-## The audience is a database setting, not a literal
+## The audience is a row, not a literal
 
-`custom_access_token_hook` reads the audience from `app.mcp_token_audience` instead of
+`custom_access_token_hook` reads the audience from `public.mcp_token_audience` instead of
 hardcoding it, so pointing the project at a new deployment is one statement and no function
 redefinition:
 
 ```sql
-alter database postgres set app.mcp_token_audience = 'https://api.example.com/mcp';
+insert into public.mcp_token_audience (audience)
+values ('https://api.example.com/mcp')
+on conflict (id) do update set audience = excluded.audience, updated_at = now();
 ```
 
 It must equal `PUBLIC_BASE_URL + "/mcp"` exactly — character for character, and the same
 string `GET /.well-known/oauth-protected-resource` returns in its `resource` field.
 
-**Unset, the hook stamps nothing.** That is deliberate: a token with no `aud` is refused by
-the backend with "not issued for", which is the same rejection a wrong audience produces but
-without the database having asserted something untrue. New connections pick the setting up;
-existing ones do not, so a pooled Auth connection may need a minute or a project restart.
+A table because a setting is not available: `alter database postgres set app.…` is refused
+(the `postgres` role does not own the database) and `alter role supabase_auth_admin set app.…`
+is refused too (reserved role, superuser only). Both were tried against the live project.
+
+**With the table empty the hook stamps nothing.** That is deliberate: a token with no `aud`
+is refused by the backend with "not issued for", the same rejection a wrong audience
+produces, but without the database having asserted something untrue.
+
+The whole path has been run end to end on the live project — register a client, authorize,
+approve, exchange the code — and the resulting Agent token carried the audience, and still
+carried it after a refresh. See [phase-0-findings](../docs/phase-0-findings.md).
 
 ## The dashboard settings SQL cannot reach
 

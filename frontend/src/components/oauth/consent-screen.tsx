@@ -5,6 +5,7 @@ import { useEffect } from "react";
 import { isApiError, readableError } from "@/lib/api/errors";
 import { useAuthorizationDecision, useAuthorizationRequest } from "@/lib/api/hooks";
 import type { AuthorizationDecision } from "@/lib/api/types";
+import { routes } from "@/lib/routes";
 import { DemoAuthorizations } from "./demo-authorizations";
 import {
   Button,
@@ -18,8 +19,17 @@ import {
   Spinner,
 } from "@/components/ui";
 
-/** Supabase mints these; anything that is not a UUID never was one of ours. */
-const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/**
+ * What the identity provider actually mints is 32 characters of lowercase
+ * base32 — not a UUID, which is what this first checked for and which would
+ * have turned every genuine consent link into "the address is incomplete".
+ *
+ * So the test is only that it could be an opaque id at all: URL-safe
+ * characters, nothing that could be a path or a query of its own. Deciding
+ * whether it is a real authorization is the provider's job, and it answers 404
+ * when it is not.
+ */
+const OPAQUE_ID_PATTERN = /^[A-Za-z0-9._~-]{1,128}$/;
 
 /**
  * The consent screen — the one place a Learner decides whether an Agent may act
@@ -38,7 +48,7 @@ const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
  * never the Next.js router, which would look for the address inside this app.
  */
 export function ConsentScreen({ authorizationId }: { authorizationId: string | null }) {
-  const usable = authorizationId != null && UUID_PATTERN.test(authorizationId);
+  const usable = authorizationId != null && OPAQUE_ID_PATTERN.test(authorizationId);
 
   const request = useAuthorizationRequest(usable ? authorizationId : "");
   const decision = useAuthorizationDecision();
@@ -64,7 +74,7 @@ export function ConsentScreen({ authorizationId }: { authorizationId: string | n
         <EmptyState
           title="There is no request to approve here"
           action={
-            <LinkButton href="/connect" variant="primary">
+            <LinkButton href={routes.connect()} variant="primary">
               Connect your Agent
             </LinkButton>
           }
@@ -114,7 +124,7 @@ export function ConsentScreen({ authorizationId }: { authorizationId: string | n
           <EmptyState
             title="This request is no longer valid"
             action={
-              <LinkButton href="/connect" variant="primary">
+              <LinkButton href={routes.connect()} variant="primary">
                 Connect your Agent
               </LinkButton>
             }

@@ -15,17 +15,39 @@
 --      stamped. Branching on 'oauth_provider/authorization_code' would drop the
 --      audience at the first refresh and kill the connection an hour in.
 --
---   2. The audience comes from a database setting rather than a literal, so a
---      new deployment is one statement:
+--   2. The audience comes from a one-row table rather than a literal, so a new
+--      deployment is one statement and no function redefinition:
 --
---        alter database postgres set app.mcp_token_audience = 'https://api.example.com/mcp';
+--        insert into public.mcp_token_audience (audience)
+--        values ('https://api.example.com/mcp')
+--        on conflict (id) do update set audience = excluded.audience;
 --
---      Unset, the hook stamps nothing and leaves the claims alone. The backend
---      then refuses the token with "not issued for", which is exactly what a
---      wrong audience produces — the difference is that the database never
---      asserted something untrue.
+--      A table rather than a database setting, which is what this was first
+--      written as: `alter database postgres set app.…` and
+--      `alter role supabase_auth_admin set app.…` are both refused on Supabase
+--      — the postgres role does not own the database and supabase_auth_admin is
+--      reserved. Measured, not assumed.
+--
+--      With the table empty the hook stamps nothing and leaves the claims
+--      alone. The backend then refuses the token with "not issued for", which
+--      is exactly what a wrong audience produces — the difference is that the
+--      database never asserted something untrue.
 --
 -- Terms are as defined in CONTEXT.md.
+
+-- One row, enforced by the primary key: two audiences would mean the hook picks
+-- one arbitrarily, and the failure would show up as "the Agent connected fine
+-- yesterday".
+create table if not exists public.mcp_token_audience (
+  id         boolean     primary key default true,
+  audience   text        not null,
+  updated_at timestamptz not null default now(),
+
+  constraint mcp_token_audience_singleton check (id)
+);
+
+grant  select on public.mcp_token_audience to supabase_auth_admin;
+revoke all    on public.mcp_token_audience from anon, authenticated;
 
 create or replace function public.custom_access_token_hook(event jsonb)
 returns jsonb
@@ -41,7 +63,7 @@ begin
     return event;
   end if;
 
-  audience := current_setting('app.mcp_token_audience', true);
+  select a.audience into audience from public.mcp_token_audience a limit 1;
   if audience is null or audience = '' then
     return event;
   end if;
