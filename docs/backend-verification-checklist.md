@@ -12,6 +12,12 @@ looks exactly like a broken OAuth flow from the client's end.
 
 Terms are as defined in [CONTEXT.md](../CONTEXT.md).
 
+> **Partly run, 2026-08-10.** A project exists (`haeppzmaywtotctudpeg`). Step 1 and the whole
+> of step 2 pass; the authorization-server half of 5.1 is done. What was measured — including
+> a duplicate-signup trap that step 2.5 only half anticipated — is in
+> [phase-0-findings](./phase-0-findings.md). Everything from step 3 on needs a deployed
+> backend and is untouched.
+
 ## Conventions for this document
 
 Set these once and every command below is copy-pasteable:
@@ -41,6 +47,8 @@ them before running anything else.
 | 0.4 | **Custom Access Token Hook** stamping `aud` with `PUBLIC_BASE_URL + "/mcp"` | Supabase has no RFC 8707 resource indicators; this hook is the entire audience binding. Without it every Agent token is refused, after a successful OAuth consent — the worst possible place to fail. |
 | 0.5 | **Email confirmation off** for Phase 1 | Phase 1 is email and password only. With confirmation on, signup returns no session and `signed_in` is `false`; that path works but there is no confirmation UI to finish it. |
 | 0.6 | **`DATABASE_URL`** set | Otherwise `/healthz` reports `"database": false` and every data route answers 503. |
+| 0.7 | **Dynamic client registration enabled** (Authentication → OAuth Server) | Off, `POST /auth/v1/oauth/clients/register` answers 403 and no Agent can register itself. There is no way to hand a client id to Claude Code by hand. |
+| 0.8 | **Site URL points at the frontend**, Authorization Path is `/oauth/consent`, and that page exists | Supabase ships no consent screen; it redirects the Learner to ours. Wrong origin or missing page means a 404 in the middle of connecting an Agent, at a URL that looks like ours. |
 
 Quick check that the process agrees with you:
 
@@ -328,24 +336,29 @@ this is a configuration error showing up honestly.
 Then the authorization server's own document:
 
 ```bash
-curl -s "$SUPABASE_URL/.well-known/oauth-authorization-server" | jq \
+# Note the path. NOT the project root: /.well-known/oauth-authorization-server is a 404
+# there. The issuer is $SUPABASE_URL/auth/v1 and the document lives under it.
+curl -s "$SUPABASE_URL/auth/v1/.well-known/oauth-authorization-server" | jq \
   '{issuer, authorization_endpoint, token_endpoint, registration_endpoint,
     scopes_supported, resource_parameter_supported,
     authorization_response_iss_parameter_supported, code_challenge_methods_supported}'
 ```
 
-This is the call phase-0 could not run. Confirm the two findings it predicted:
+Run 2026-08-10; results in [phase-0-findings](./phase-0-findings.md). In short:
 
-- `resource_parameter_supported` is absent or false — RFC 8707 is still unimplemented, which
-  is why step 4 exists at all. **If it is now `true`, that is a material change**: real
-  resource indicators are better than a static `aud`, and ADR-0004's exit path gets shorter.
-  Record it in phase-0-findings rather than acting on it here.
-- `scopes_supported` is empty or missing — scope management still does not exist, so the
-  single all-or-nothing scope remains forced rather than chosen.
-
-Also confirm `registration_endpoint` is present. Without dynamic client registration, every
-Agent needs a client id created by hand, which is a different onboarding story than the one
-the product assumes.
+- `resource_parameter_supported` is absent — RFC 8707 is still unimplemented, which is why
+  step 4 exists at all. **If it ever turns `true`, that is a material change**: real resource
+  indicators are better than a static `aud`, and ADR-0004's exit path gets shorter. Record it
+  rather than acting on it mid-verification.
+- `scopes_supported` is **not** empty as predicted — it is the OIDC set (`openid`, `profile`,
+  `email`, `phone`, `offline_access`), and `learning-platform` is not on it. The open
+  question is whether a client that reads our RFC 9728 `scopes_supported` and asks Supabase
+  for that scope is refused. Check it on the first real flow.
+- `registration_endpoint` is **absent because DCR is disabled**, not because it is missing.
+  `POST /auth/v1/oauth/clients/register` answers 403
+  `oauth_dynamic_client_registration_disabled`. Enable it in the dashboard; without it every
+  Agent needs a client id created by hand, which is a different onboarding story than the one
+  the product assumes.
 
 ### 5.2 Transport shape, before any token
 
@@ -369,7 +382,22 @@ claude mcp add --transport http learning-platform "$API/mcp"
 claude mcp list
 ```
 
-Expect `✔ Connected`. Then confirm on the wire what phase-0 measured:
+Expect `✔ Connected`. The browser will stop at **our** consent screen on the way — that is
+prerequisite 0.8, and it is the only part of this flow we wrote. Watch three things there,
+because this is the first time either of them meets a real authorization request:
+
+- the client name shown is what the Agent registered as, not a raw id
+- the scopes listed are what Supabase says were requested. Our RFC 9728 document advertises
+  `learning-platform`, which is not on Supabase's list — if the client asked for it and was
+  refused, the flow fails *before* the consent screen with `invalid_scope`, and the fix is to
+  stop advertising a scope the authorization server does not know.
+- **Deny once, on purpose**, before approving. It must land back at the Agent with
+  `access_denied` rather than on an error page of ours.
+
+Then confirm the two calls the backend made on the Learner's behalf were shaped right — the
+`GET` response body and the `/consent` request body were inferred, not measured
+([phase-0-findings](./phase-0-findings.md)). A mismatch shows up here as a consent screen
+with an empty client name, or an approval that returns no `redirect_url`. Then confirm on the wire what phase-0 measured:
 
 - the client sends `initialize` and the server answers **plain JSON**, not `text/event-stream`
 - no `Mcp-Session-Id` response header

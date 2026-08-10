@@ -40,17 +40,135 @@ Two things this leaves behind, both accepted:
 - **The OAuth 2.1 server is still in beta**, free on all plans during the beta. Pricing and
   API shape can both move under us. This is a dependency to watch, not a blocker.
 
-### Still to verify against a real project
+### Verified against a real project — 2026-08-10
 
-Nothing here was run against a live Supabase project — there isn't one yet. When there is,
-these two calls confirm the above in minutes:
+Project `learning-platform` (`ap-southeast-1`, Postgres 17.6) now exists, so the calls above
+were run. **Spike 1 holds.** Five things it did not predict, in descending order of how badly
+each would have hurt:
 
-```bash
-curl -s https://<ref>.supabase.co/.well-known/oauth-authorization-server | jq
-# look for: resource_parameter_supported, scopes_supported, authorization_response_iss_parameter_supported
+**1. The authorization-server metadata is not at the project root.**
 
-# then decode a token issued through the OAuth flow and check aud / client_id
 ```
+GET https://<ref>.supabase.co/.well-known/oauth-authorization-server          -> 404
+GET https://<ref>.supabase.co/auth/v1/.well-known/oauth-authorization-server  -> 200
+GET https://<ref>.supabase.co/.well-known/oauth-authorization-server/auth/v1  -> 200
+```
+
+The issuer is `https://<ref>.supabase.co/auth/v1`, and the document is served at both the
+path-append and the RFC 8414 path-insertion form of it. So **`OAUTH_AUTHORIZATION_SERVER`
+must be set explicitly to the issuer, with `/auth/v1`** — its default of `SUPABASE_URL`
+advertises a bare origin whose metadata is a 404 either way, and a client that cannot fetch
+the metadata cannot begin the flow.
+
+**2. Dynamic client registration exists but ships disabled.**
+
+```
+POST /auth/v1/oauth/clients/register
+-> 403 {"error_code":"oauth_dynamic_client_registration_disabled"}
+```
+
+The checklist treats a missing `registration_endpoint` as a different onboarding story
+altogether; it is only a toggle. It is absent from the metadata document because it is off,
+not because it is unimplemented.
+
+**3. `scopes_supported` is not empty — and it is not ours.** The server advertises the OIDC
+set: `openid`, `profile`, `email`, `phone`, `offline_access`. The prediction was that scope
+management did not exist at all. It exists enough to have a fixed list, which our
+`scopes_supported: ["learning-platform"]` in the RFC 9728 document is not on. Whether a
+client that reads our list and asks Supabase for that scope gets `invalid_scope` is untested
+— it needs a registered client, so it is the first thing to check once (2) is enabled.
+
+**4. Asymmetric signing is already the default.** JWKS serves one `EC` / `ES256` key with a
+`kid` and `use: sig`. Prerequisite 0.3 needs no action on a project created today.
+
+**5. RFC 8707 is still absent**, as predicted: no `resource_parameter_supported`, and no
+`authorization_response_iss_parameter_supported` either. The hook remains the whole audience
+binding. Nothing to revisit.
+
+One correction to spike 1's second material finding: it concluded that authorization "has to
+lean on Postgres RLS". It does not — the browser never reaches PostgREST (ADR-0004), so the
+Data API is taken away from `anon` and `authenticated` outright rather than policed with
+policies. See [`supabase/data_api_lockdown.sql`](../supabase/data_api_lockdown.sql).
+
+### The consent screen is ours to build — and it was not in the plan
+
+The largest gap the live project exposed, and it is a missing *screen*, not a setting.
+
+**Supabase's OAuth server has no consent UI.** It validates the Agent's authorization
+request, then redirects the Learner to a page we host — Site URL (Authentication → URL
+Configuration) plus Authorization Path (Authentication → OAuth Server), with an
+`authorization_id` query parameter. Nothing in Phase 1 built that page, so until it exists
+the flow ends on a 404 at the exact moment a Learner is connecting an Agent. Enabling
+dynamic client registration alone does not get an Agent connected.
+
+This also settles which host Site URL points at: the **frontend**. The consent page is a
+screen, so it lives with the other screens.
+
+**The documented way to build it conflicts with ADR-0004.** Supabase's guide calls
+`supabase.auth.oauth.getAuthorizationDetails()` and `approveAuthorization()` from the
+browser, which requires `supabase-js` in the frontend and a Supabase session in the browser.
+Both are exactly what ADR-0004 rules out.
+
+Probing the REST surface underneath those methods shows the constraint is not real:
+
+| Route | Observed |
+| --- | --- |
+| `GET /auth/v1/oauth/authorizations/{id}` | 401 `no_authorization` — exists, wants a **Learner** bearer token |
+| `POST /auth/v1/oauth/authorizations/{id}/consent` | 401 `no_authorization` — same |
+| `POST …/{id}/approve`, `…/{id}/deny` | 404 — no such routes |
+| `POST`, `PUT`, `PATCH` on `…/{id}` | 405 |
+
+A Learner's access token is precisely what the backend already keeps in
+`web_sessions.provider_access_token`, so consent proxies through Go like signup and login
+do, and no Supabase code reaches the browser. The contract is in
+[api-contract.md](./api-contract.md).
+
+What could not be observed without a live authorization request: the exact response body of
+the `GET`, and the request body of `/consent` — `{"action":"approve"}` is inferred from the
+JavaScript client's shape, not measured. Both are read defensively until step 5 of the
+checklist runs them for real.
+
+### The Auth REST wire format — checklist step 2, all of it
+
+Run against the live project with a throwaway account, since it needs no deployed backend.
+**Every assumption in `internal/identity/supabase.go` held.** `grant_type` is a query
+parameter, bodies are JSON, both `apikey` and `Authorization: Bearer <key>` are required and
+both the legacy `anon` JWT and the new `sb_publishable_…` key are accepted. Measured:
+
+| Call | Result |
+| --- | --- |
+| `signup`, confirmation **on** | 200, **no session**, account id at top-level `id`, no `user` object, `confirmation_sent_at` set |
+| `token?grant_type=password` | 200 with `access_token`, `refresh_token`, **both** `expires_in: 3600` and `expires_at` |
+| `token?grant_type=refresh_token` | 200, same shape, `refresh_token` present and **rotated** |
+| `logout` with the Learner's token | 204 |
+| Wrong password | **400** `{"code":400,"error_code":"invalid_credentials","msg":"Invalid login credentials"}` |
+| Unconfirmed login | 400 `email_not_confirmed` |
+| Second signup within a minute | 429 `over_email_send_rate_limit` — "only request this after 29 seconds" |
+
+Error bodies carry the human string in **`msg`**, which is on the proxy's list. But invalid
+credentials is a **400, not a 401**, so `providerError` maps it to `bad_request` rather than
+`unauthenticated`. The message survives, which is what the Learner reads.
+
+Token claims on a password-grant token: `iss` is `https://<ref>.supabase.co/auth/v1`
+exactly — the `JWT_ISSUER` default is right — `sub` is the account id, `aud` is
+`authenticated`, and **`client_id` is absent**, which is the claim the hook branches on.
+
+### One real defect, found here
+
+**With email confirmation on, a duplicate signup returns 200 and a fabricated account id.**
+Supabase suppresses user enumeration by answering a repeat signup with a well-formed user
+object whose `id` is random and whose `identities` array is empty — a different id each time,
+none of them the real account's.
+
+The proxy cannot tell that from a first signup, so it would write that fabricated id into
+`learners.auth_subject` and create an **orphan Learner** that nobody can ever sign in as.
+Every repeat signup makes another one.
+
+Turning confirmation off (prerequisite 0.5) is expected to replace this with a `422
+user_already_exists`, which the proxy handles correctly — **verify that immediately after the
+toggle**. The durable fix is to treat a signup response carrying no session *and* an empty
+`identities` array as a conflict, so the trap does not reopen the day confirmation goes back
+on.
 
 ## Spike 2 — which protocol revision do real clients speak?
 

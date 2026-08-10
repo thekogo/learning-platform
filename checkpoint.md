@@ -50,29 +50,43 @@ all of this is gone.
 
 ## Next steps, in order
 
-1. **Commit.** Nothing else on this list matters if the work is not in git.
-2. **Create the Supabase project.** Turn email confirmation **off** (prerequisite 2 — left
-   on, signup returns no session and Phase 1 has no flow to recover). Add the Custom Access
-   Token Hook stamping `aud`, branching on `client_id` so web-session tokens are untouched.
+1. ~~**Commit.**~~ Done — five commits, `main`.
+2. **The Supabase project exists** (`haeppzmaywtotctudpeg`, `ap-southeast-1`, Postgres 17.6)
+   and is configured as far as SQL reaches: all four migrations applied, the Data API taken
+   away from `anon`/`authenticated`, and the access-token hook created. **Four dashboard
+   settings are left, and none of them has an API** — email confirmation **off**, the hook
+   enabled under Authentication → Hooks, dynamic client registration enabled, and Site URL
+   plus Authorization Path (`/oauth/consent`) pointed at the frontend. See
+   [supabase/README.md](./supabase/README.md).
 3. **Register a domain and put both halves under one apex** — `app.` on Vercel, `api.`
    mapped to Cloud Run (prerequisite 1). Skip this and the session cookie is never sent and
    nobody can sign in, on any deployment.
 4. **Work down [the verification checklist](./docs/backend-verification-checklist.md)** with
-   curl. Step 2 (Supabase wire format) and step 3.1 (transparent refresh — age
-   `provider_expires_at` in SQL or you wait an hour to see it) are where it will break.
-   Step 5.4 is a stop-everything check: two `learners` rows for one person means the OAuth
-   and password flows issue different subjects, which breaks the product's premise.
+   curl. Steps 1 and 2 now pass against the live project — the Auth wire format matched the
+   proxy on every point, and what was measured is in
+   [phase-0-findings](./docs/phase-0-findings.md). That leaves step 3.1 (transparent refresh
+   — age `provider_expires_at` in SQL or you wait an hour to see it) as the next place it
+   will break. Step 5.4 is a stop-everything check: two `learners` rows for one person means
+   the OAuth and password flows issue different subjects, which breaks the product's premise.
 5. **Switch the frontend to `NEXT_PUBLIC_API_MODE=live`** and diff
    `frontend/src/lib/api/types.ts` against the Go structs. The frontend inferred several
    response bodies before they were canonical; they were written into the contract and the
    backend was told to match, but that has never been checked end to end.
 6. **Connect a real Claude Code to the real `/mcp`.** Phase 0 proved the protocol shape only
-   — the OAuth flow has never run.
+   — the OAuth flow has never run. It needs the **consent screen**, which Phase 1 did not
+   know about: Supabase ships none and redirects the Learner to a page we host. Two backend
+   endpoints and one frontend page, contract in [api-contract.md](./docs/api-contract.md).
 7. **Also verify the `resource` parameter** while a real project exists: if
    `/.well-known/oauth-authorization-server` now advertises RFC 8707 support, record it in
    phase-0-findings as a material change rather than acting on it mid-verification.
 
-Steps 2 and 3 need accounts and money, so they are yours; 4 through 7 can be driven from here.
+The dashboard toggles in 2 and the domain in 3 are yours; 4 through 7 can be driven from here.
+
+8. **Fix the duplicate-signup trap.** With email confirmation on, Supabase answers a repeat
+   signup with 200 and a *fabricated* account id, so the proxy writes an orphan Learner
+   nobody can sign in as. Turning confirmation off is expected to replace it with a 422 —
+   confirm that, then make `supabase.go` treat a session-less signup with an empty
+   `identities` array as a conflict, so the trap cannot reopen later.
 
 ## Open risks
 
