@@ -52,7 +52,7 @@ func (a *API) setSessionCookie(c *gin.Context, token string) {
 		MaxAge:   int(a.cookie.MaxAge.Seconds()),
 		HttpOnly: true,
 		Secure:   a.cookie.Secure,
-		SameSite: http.SameSiteLaxMode,
+		SameSite: a.cookie.SameSite,
 	})
 }
 
@@ -65,6 +65,6 @@ func (a *API) clearSessionCookie(c *gin.Context) {
 		MaxAge:   -1,
 		HttpOnly: true,
 		Secure:   a.cookie.Secure,
-		SameSite: http.SameSiteLaxMode,
+		SameSite: a.cookie.SameSite,
 	})
 }

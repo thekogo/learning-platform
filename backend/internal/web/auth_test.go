@@ -102,6 +102,8 @@ func TestSessionCookieAttributes(t *testing.T) {
 			if !c.Secure {
 				t.Error("the session cookie must be Secure")
 			}
+			// Lax unless a deployment explicitly opts out — see the SameSite=None
+			// test below, and api-contract.md prerequisite 1 for what each costs.
 			if c.SameSite != http.SameSiteLaxMode {
 				t.Errorf("SameSite = %v, want Lax", c.SameSite)
 			}
@@ -317,5 +319,43 @@ func TestBadCredentialsAreRefused(t *testing.T) {
 				t.Error("a refused sign-in must not create a session")
 			}
 		})
+	}
+}
+
+// TestSameSiteNoneIsOptInAndForcesSecure covers the split-origin deployment:
+// a frontend and an API on different registrable domains, where a Lax cookie is
+// simply never sent and nothing in the browser says so.
+//
+// The pairing with Secure is not a nicety. A `SameSite=None` cookie without it
+// is dropped by every browser, which produces precisely the symptom the setting
+// was chosen to avoid — so it is forced rather than trusted to configuration.
+func TestSameSiteNoneIsOptInAndForcesSecure(t *testing.T) {
+	t.Parallel()
+
+	p := identitytest.NewProvider()
+	auth := identity.NewAuthenticator(nil, p, identitytest.NewDirectory(), identitytest.NewSessions(),
+		identity.Options{SessionTTL: time.Hour, RefreshLeeway: time.Minute})
+	api := web.NewAPI(nil, auth, web.CookieOptions{
+		Name:     "lp_session",
+		Secure:   false, // as SESSION_COOKIE_INSECURE=true would leave it
+		SameSite: http.SameSiteNoneMode,
+		MaxAge:   time.Hour,
+	})
+	r := gin.New()
+	api.Mount(r)
+	h := authHarness{router: r, provider: p}
+
+	// Signup rather than login: this fake only knows accounts it has created.
+	rec := h.post(t, "/api/auth/signup", goodCredentials)
+	if rec.Code != http.StatusCreated && rec.Code != http.StatusOK {
+		t.Fatalf("status %d: %s", rec.Code, rec.Body.String())
+	}
+
+	c := sessionCookie(t, rec)
+	if c.SameSite != http.SameSiteNoneMode {
+		t.Errorf("SameSite = %v, want None", c.SameSite)
+	}
+	if !c.Secure {
+		t.Error("SameSite=None without Secure is dropped by browsers; Secure must be forced on")
 	}
 }

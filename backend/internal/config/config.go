@@ -24,6 +24,11 @@
 //	SESSION_COOKIE_DOMAIN      Cookie domain. Empty means host-only.
 //	SESSION_COOKIE_INSECURE    Set to "true" to drop the Secure attribute. Only
 //	                           for plain-HTTP local development.
+//	SESSION_COOKIE_SAMESITE    "lax" (default) or "none". Lax requires the
+//	                           frontend and the API to share one registrable
+//	                           domain. "none" lifts that and makes the session a
+//	                           third-party cookie, which Safari blocks and Chrome
+//	                           is phasing out; it forces Secure on.
 //	SESSION_TTL                How long a browser session lives (default 720h).
 //	SESSION_REFRESH_LEEWAY     How close to provider_expires_at the middleware
 //	                           refreshes the provider tokens (default 2m).
@@ -51,6 +56,7 @@ package config
 
 import (
 	"fmt"
+	"net/http"
 	"os"
 	"strconv"
 	"strings"
@@ -65,11 +71,12 @@ type Config struct {
 	SupabaseURL     string
 	SupabaseAnonKey string
 
-	SessionCookieName    string
-	SessionCookieDomain  string
-	SessionCookieSecure  bool
-	SessionTTL           time.Duration
-	SessionRefreshLeeway time.Duration
+	SessionCookieName     string
+	SessionCookieDomain   string
+	SessionCookieSecure   bool
+	SessionCookieSameSite http.SameSite
+	SessionTTL            time.Duration
+	SessionRefreshLeeway  time.Duration
 
 	JWKSURL                  string
 	JWTIssuer                string
@@ -98,6 +105,7 @@ func Load() (Config, error) {
 		SessionCookieName:        envOr("SESSION_COOKIE_NAME", "lp_session"),
 		SessionCookieDomain:      os.Getenv("SESSION_COOKIE_DOMAIN"),
 		SessionCookieSecure:      os.Getenv("SESSION_COOKIE_INSECURE") != "true",
+		SessionCookieSameSite:    sameSite(os.Getenv("SESSION_COOKIE_SAMESITE")),
 		SessionTTL:               30 * 24 * time.Hour,
 		SessionRefreshLeeway:     2 * time.Minute,
 		JWKSURL:                  os.Getenv("JWKS_URL"),
@@ -155,4 +163,16 @@ func envOr(key, fallback string) string {
 		return v
 	}
 	return fallback
+}
+
+// sameSite reads SESSION_COOKIE_SAMESITE.
+//
+// Anything unrecognised — including empty — is Lax, the value the contract
+// assumes. Only an explicit "none" opts into a third-party cookie, because
+// doing that by typo is not a mistake worth making silently.
+func sameSite(v string) http.SameSite {
+	if strings.EqualFold(strings.TrimSpace(v), "none") {
+		return http.SameSiteNoneMode
+	}
+	return http.SameSiteLaxMode
 }

@@ -36,8 +36,19 @@ recording: a static host cannot serve a path segment nobody could enumerate at b
 so Roadmap and Milestone ids travel in the query string — `/roadmaps/detail?id=…`, not
 `/roadmaps/{id}`. Every URL is built in `frontend/src/lib/routes.ts` and nowhere else.
 
-Rejected: `SameSite=None` makes it a third-party cookie, which browsers are in the middle of
-killing; proxying `/api/*` through the frontend host adds a hop and egress cost to every call.
+**`SESSION_COOKIE_SAMESITE=none` is the escape hatch**, and it is opt-in for a reason. It
+makes the session a third-party cookie: Safari blocks those outright and Chrome is phasing
+them out, so a deployment resting on it can stop working with no change of ours and no error
+anyone can see. It also requires `Secure`, which the backend forces on rather than trusting
+configuration — a `SameSite=None` cookie without it is dropped by every browser, producing
+exactly the symptom the setting was chosen to avoid.
+
+Use it to get a split-origin deployment working before a domain exists (`*.web.app` for the
+frontend, `*.run.app` for the API), and treat it as temporary. One apex domain remains the
+arrangement this contract assumes.
+
+Also rejected: proxying `/api/*` through the frontend host, which adds a hop and egress cost
+to every call.
 
 ### 2. Email confirmation off — Supabase Auth
 

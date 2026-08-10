@@ -24,6 +24,16 @@ type CookieOptions struct {
 	Domain string
 	Secure bool
 	MaxAge time.Duration
+	// SameSite is Lax by default, which requires the frontend and the API to
+	// share one registrable domain — the arrangement api-contract.md
+	// prerequisite 1 describes.
+	//
+	// `None` lifts that requirement and is the only way a split-origin
+	// deployment can send the cookie at all, at the cost of making it a
+	// third-party cookie: Safari blocks those outright and Chrome is phasing
+	// them out, so a deployment that relies on it can stop working without any
+	// change of ours. It also demands Secure, which is enforced below.
+	SameSite http.SameSite
 }
 
 // An API is the browser-facing handler set.
@@ -40,6 +50,17 @@ func NewAPI(svc *service.Service, auth *identity.Authenticator, cookie CookieOpt
 	}
 	if cookie.MaxAge <= 0 {
 		cookie.MaxAge = 30 * 24 * time.Hour
+	}
+	// The zero value of http.SameSite is 0, not SameSiteDefaultMode — that
+	// constant is iota+1. An unset field must still mean Lax.
+	if cookie.SameSite == 0 || cookie.SameSite == http.SameSiteDefaultMode {
+		cookie.SameSite = http.SameSiteLaxMode
+	}
+	// A `SameSite=None` cookie without `Secure` is rejected by every browser, so
+	// the combination would produce exactly the symptom this setting exists to
+	// avoid: no cookie, and nothing said about why.
+	if cookie.SameSite == http.SameSiteNoneMode {
+		cookie.Secure = true
 	}
 	return &API{svc: svc, auth: auth, cookie: cookie}
 }

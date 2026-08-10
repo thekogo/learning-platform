@@ -86,10 +86,11 @@ func run(log *slog.Logger) error {
 	})
 
 	api := web.NewAPI(svc, auth, web.CookieOptions{
-		Name:   cfg.SessionCookieName,
-		Domain: cfg.SessionCookieDomain,
-		Secure: cfg.SessionCookieSecure,
-		MaxAge: cfg.SessionTTL,
+		Name:     cfg.SessionCookieName,
+		Domain:   cfg.SessionCookieDomain,
+		Secure:   cfg.SessionCookieSecure,
+		SameSite: cfg.SessionCookieSameSite,
+		MaxAge:   cfg.SessionTTL,
 	})
 	apiGroup := router.Group("")
 	apiGroup.Use(web.RequireDatabase(databaseReady))
