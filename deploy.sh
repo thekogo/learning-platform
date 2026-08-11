@@ -122,6 +122,30 @@ if [[ "$target" != "backend" ]]; then
   }
 
   firebase deploy --only hosting --project "$FIREBASE_PROJECT"
+
+  say "cache check"
+  # A deploy that nobody's browser picks up is not a deploy. `cleanUrls` means
+  # the address of every page is extensionless, so a rule written against
+  # `**/*.html` matches none of them and the site ships with Firebase's default
+  # hour of browser caching — which once cost a whole round of "the fix is live
+  # but nothing changed". Assert it rather than trust it.
+  cc="$(curl -sSI "https://${FIREBASE_PROJECT}.web.app/" | tr -d '\r' | grep -i '^cache-control:' | cut -d' ' -f2-)"
+  case "$cc" in
+    *no-cache*|*no-store*|*max-age=0*)
+      echo "cache-control on / → ${cc}" ;;
+    *)
+      echo "warning: / is served with 'cache-control: ${cc}'" >&2
+      echo "browsers will keep serving the previous build until it expires; check the headers block in firebase.json" >&2 ;;
+  esac
+
+  # Static assets are content-hashed, so they should still be cached hard. If
+  # this reads no-cache, Firebase resolved the overlapping globs first-match-wins
+  # rather than last-match-wins: swap the two entries in firebase.json.
+  asset="$(curl -sS "https://${FIREBASE_PROJECT}.web.app/" | grep -oE '/_next/static/chunks/[a-zA-Z0-9_.-]+\.js' | head -1)"
+  if [[ -n "$asset" ]]; then
+    acc="$(curl -sSI "https://${FIREBASE_PROJECT}.web.app${asset}" | tr -d '\r' | grep -i '^cache-control:' | cut -d' ' -f2-)"
+    echo "cache-control on ${asset} → ${acc}"
+  fi
 fi
 
 say "done"
