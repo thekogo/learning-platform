@@ -13,15 +13,30 @@ type Mode = "login" | "signup";
 const MIN_PASSWORD_LENGTH = 8;
 
 /**
- * Email and password against the Go API. Phase 1 has no password reset, no
- * email verification and no social sign-in, so none is offered here — an
- * inert link is worse than an absent one.
+ * Email and password against the Go API. Phase 1 has no email verification and
+ * no social sign-in, so neither is offered here — an inert link is worse than
+ * an absent one.
+ *
+ * There is a password reset now, but still no "forgot your password?" link, for
+ * the same reason: nothing here could send the email. The platform owner sends
+ * it from the Supabase Dashboard, and its link lands on the site root carrying a
+ * recovery token in the fragment, where `<AuthGate>` picks it up and shows
+ * `<PasswordResetScreen>` in place of this form. See `lib/auth/recovery.ts`.
  */
-export function AuthScreen() {
+export function AuthScreen({
+  notice: arrivedWith,
+}: {
+  /**
+   * Something the Learner needs told on this screen that happened on the last
+   * one — today, only a password reset that changed the password without being
+   * able to open a session.
+   */
+  notice?: string | null;
+} = {}) {
   const [mode, setMode] = useState<Mode>("login");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [notice, setNotice] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(arrivedWith ?? null);
 
   const emailId = useId();
   const passwordId = useId();

@@ -254,6 +254,28 @@ export function signIn(email: string, password: string): boolean {
   return true;
 }
 
+/**
+ * What finishing a recovery email looks like from the web app's side: the
+ * account's password becomes the new one and the browser ends up signed in,
+ * exactly as the real endpoint's `lp_session` cookie leaves it.
+ *
+ * A browser that has never signed up here has no account to change. The demo
+ * cannot know which one the email was for, so it adopts the same forgiving rule
+ * `signIn` uses and creates it, rather than dead-ending on a link that works.
+ */
+export function setPasswordAndSignIn(password: string): void {
+  const account = db().account;
+  if (!account) {
+    createAccount(db().learner.email, password);
+    return;
+  }
+  mutate((draft) => {
+    draft.account = { email: account.email, password };
+    draft.signed_in = true;
+    draft.learner.email = account.email;
+  });
+}
+
 export function signOut(): void {
   mutate((draft) => {
     draft.signed_in = false;

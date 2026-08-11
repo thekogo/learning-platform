@@ -38,6 +38,30 @@ Worth it because a provider token never reaches browser storage, and because swa
 identity provider becomes a backend-only change. The cost is that signup, login, logout,
 session refresh, and eventually password reset all have to be proxied by hand.
 
+## Amended: a recovery token reaches the browser, because Supabase puts it there
+
+Password reset is the one flow where a provider token is visible to the browser, and this is
+not a relaxation of the rule above. Supabase's recovery email links to Supabase, which verifies
+the token itself and then redirects to our site root with an access token and a refresh token
+in the URL fragment. Nothing we do decides that — by the time our code runs, the credential has
+already arrived.
+
+The frontend therefore does the only useful thing left: strips the fragment from the URL before
+issuing any request, holds the access token in memory, and posts it to Go. Go verifies the JWT
+against the same JWKS the Agent path uses, additionally requiring `aud: authenticated` and an
+`amr` entry of `otp` so an ordinary login session cannot be replayed as a reset. It then sets
+the password through Supabase, revokes every `web_sessions` row for that Learner, and calls
+Supabase's global logout so the refresh token that travelled through the URL dies. The rule
+holds: the frontend still never *calls* Supabase. It receives from a redirect and hands the
+result to Go.
+
+The considered alternative was to rewrite the recovery email template so the link points at Go
+carrying `token_hash`, and no token touches the browser at all. It is the cleaner design and
+Supabase documents it. Rejected for now because the template would then live in the Supabase
+dashboard rather than in this repository — configuration outside version control, which fails
+silently when it drifts. Revisit when self-service reset arrives and Go sends the mail itself,
+at which point the template moves in here anyway.
+
 ## Consequences
 
 - **Portability is a standing constraint, not an aspiration.** Plain SQL over `pgx` with

@@ -17,6 +17,8 @@ import type {
   MilestoneDetail,
   MilestoneProgress,
   MilestoneProgressInput,
+  PasswordResetInput,
+  PasswordResetResult,
   Quiz,
   RoadmapDetail,
   RoadmapListResponse,
@@ -71,6 +73,32 @@ export function useSignup() {
         queryClient.setQueryData(queryKeys.session(), result.learner);
         void queryClient.invalidateQueries();
       }
+    },
+  });
+}
+
+/**
+ * Sets a new password using the token from a recovery email.
+ *
+ * A reset normally sets `lp_session` too, and seeding the session query with
+ * the Learner it returns is what carries them straight into the app with no
+ * second sign-in. `signed_in: false` is still a success — the password did
+ * change — but every session was revoked and none opened, so the session query
+ * is told the truth rather than left holding a Learner who is not signed in.
+ *
+ * Nothing about the token is cached. It only ever exists as an argument.
+ */
+export function useResetPassword() {
+  const queryClient = useQueryClient();
+  return useMutation<PasswordResetResult, Error, PasswordResetInput>({
+    mutationFn: (input) => api.resetPassword(input),
+    onSuccess: (result) => {
+      if (!result?.signed_in) {
+        queryClient.setQueryData(queryKeys.session(), null);
+        return;
+      }
+      queryClient.setQueryData(queryKeys.session(), result.learner);
+      void queryClient.invalidateQueries();
     },
   });
 }

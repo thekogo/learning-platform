@@ -33,6 +33,7 @@ type stubProvider struct {
 
 	method string
 	path   string
+	query  string
 	auth   string
 	apikey string
 	sent   string
@@ -41,7 +42,7 @@ type stubProvider struct {
 func newStub(t *testing.T, s *stubProvider) *identity.SupabaseAuth {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		s.method, s.path = r.Method, r.URL.Path
+		s.method, s.path, s.query = r.Method, r.URL.Path, r.URL.RawQuery
 		s.auth = r.Header.Get("Authorization")
 		s.apikey = r.Header.Get("apikey")
 		raw, _ := io.ReadAll(r.Body)
@@ -397,5 +398,102 @@ func TestOtherUnprocessableSignupsStayBadRequest(t *testing.T) {
 	_, err := provider.SignUp(context.Background(), "new@example.com", "short")
 	if e := apierr.From(err); e == nil || e.Status != http.StatusBadRequest {
 		t.Errorf("got %v, want 400", err)
+	}
+}
+
+// TestTheRecoveryCallsSpendTheLearnersToken pins the three REST calls a
+// password reset makes: which verb, which path, and — the part that would fail
+// silently — that each one carries the recovery token as the bearer rather than
+// the project's anon key. The anon key would identify no account at all, so
+// `PUT /auth/v1/user` sent with it either fails or, worse, is not what anyone
+// intended.
+func TestTheRecoveryCallsSpendTheLearnersToken(t *testing.T) {
+	t.Parallel()
+
+	const recoveryToken = "the-recovery-access-token"
+
+	tests := []struct {
+		name     string
+		body     string
+		call     func(*identity.SupabaseAuth) error
+		method   string
+		path     string
+		query    string
+		sentBody string
+	}{
+		{
+			name: "reading the account behind the token",
+			body: `{"id":"11111111-1111-4111-8111-111111111111","email":"learner@example.com"}`,
+			call: func(p *identity.SupabaseAuth) error {
+				_, err := p.CurrentUser(context.Background(), recoveryToken)
+				return err
+			},
+			method: http.MethodGet,
+			path:   "/auth/v1/user",
+		},
+		{
+			name: "setting the password",
+			body: `{"id":"11111111-1111-4111-8111-111111111111"}`,
+			call: func(p *identity.SupabaseAuth) error {
+				return p.SetPassword(context.Background(), recoveryToken, "a much better passphrase")
+			},
+			method:   http.MethodPut,
+			path:     "/auth/v1/user",
+			sentBody: `{"password":"a much better passphrase"}`,
+		},
+		{
+			name:   "signing out everywhere",
+			body:   ``,
+			call:   func(p *identity.SupabaseAuth) error { return p.SignOutEverywhere(context.Background(), recoveryToken) },
+			method: http.MethodPost,
+			path:   "/auth/v1/logout",
+			query:  "scope=global",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			stub := &stubProvider{body: tc.body}
+			provider := newStub(t, stub)
+
+			if err := tc.call(provider); err != nil {
+				t.Fatalf("call failed: %v", err)
+			}
+			if stub.method != tc.method || stub.path != tc.path || stub.query != tc.query {
+				t.Errorf("sent %s %s?%s, want %s %s?%s", stub.method, stub.path, stub.query, tc.method, tc.path, tc.query)
+			}
+			if stub.auth != "Bearer "+recoveryToken {
+				t.Errorf("Authorization = %q; the recovery token must be the bearer, not the anon key", stub.auth)
+			}
+			if stub.apikey != anonKey {
+				t.Errorf("apikey = %q, want the project key", stub.apikey)
+			}
+			if tc.sentBody != "" && stub.sent != tc.sentBody {
+				t.Errorf("body = %q, want %q", stub.sent, tc.sentBody)
+			}
+		})
+	}
+}
+
+// TestASupersededResetLinkIsNotAWrongPassword: the recovery endpoints answer
+// 401 for a link that has been used, replaced or expired, and the message a
+// person reads has to send them for a new email rather than tell them their
+// password was wrong.
+func TestASupersededResetLinkIsNotAWrongPassword(t *testing.T) {
+	t.Parallel()
+
+	for _, status := range []int{http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound} {
+		stub := &stubProvider{status: status, body: `{"msg":"invalid claim: missing sub claim"}`}
+		provider := newStub(t, stub)
+
+		_, err := provider.CurrentUser(context.Background(), "stale-token")
+		e := apierr.From(err)
+		if e == nil || e.Status != http.StatusUnauthorized {
+			t.Fatalf("status %d mapped to %v, want 401", status, err)
+		}
+		if !strings.Contains(e.Message, "reset link") {
+			t.Errorf("message = %q; it should say the link is the thing that is stale", e.Message)
+		}
 	}
 }

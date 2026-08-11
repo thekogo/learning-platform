@@ -322,6 +322,136 @@ func TestBadCredentialsAreRefused(t *testing.T) {
 	}
 }
 
+// ----------------------------------------------------------- password reset
+
+const resetIssuer = "https://project.supabase.co/auth/v1"
+
+// newResetHarness is newAuthHarness with a real token verifier behind it: the
+// reset endpoint's credential is a JWT, so there is nothing to test without one.
+func newResetHarness(t *testing.T) (authHarness, *identitytest.Recovery) {
+	t.Helper()
+	rec := identitytest.NewRecovery(resetIssuer)
+	t.Cleanup(rec.Close)
+
+	p := identitytest.NewProvider()
+	s := identitytest.NewSessions()
+	auth := identity.NewAuthenticator(
+		identity.NewJWTVerifier(identity.NewKeySet(rec.JWKSURL(), nil), resetIssuer),
+		p, identitytest.NewDirectory(), s,
+		identity.Options{SessionTTL: time.Hour, RefreshLeeway: time.Minute})
+	api := web.NewAPI(nil, auth, web.CookieOptions{Name: "lp_session", Secure: true, MaxAge: time.Hour})
+
+	r := gin.New()
+	api.Mount(r)
+	return authHarness{router: r, provider: p, sessions: s}, rec
+}
+
+// TestResetPasswordReplacesTheSessionCookie: the browser that resets arrives
+// holding a cookie for a session the reset is about to revoke, and must leave
+// holding one for a session it did not.
+func TestResetPasswordReplacesTheSessionCookie(t *testing.T) {
+	t.Parallel()
+
+	h, rec := newResetHarness(t)
+	old := sessionCookie(t, h.post(t, "/api/auth/signup", goodCredentials))
+	token := rec.Token(h.provider, "learner@example.com")
+
+	body := `{"access_token":"` + token + `","password":"a much better passphrase"}`
+	res := h.post(t, "/api/auth/reset-password", body, old)
+	if res.Code != http.StatusOK {
+		t.Fatalf("status %d: %s", res.Code, res.Body.String())
+	}
+
+	var view struct {
+		Learner  map[string]json.RawMessage `json:"learner"`
+		SignedIn *bool                      `json:"signed_in"`
+	}
+	if err := json.Unmarshal(res.Body.Bytes(), &view); err != nil {
+		t.Fatal(err)
+	}
+	if view.SignedIn == nil || !*view.SignedIn {
+		t.Errorf("the reset should have signed the Learner back in, got %v", view.SignedIn)
+	}
+	if _, ok := view.Learner["id"]; !ok {
+		t.Errorf("the reset should name the Learner, got %v", view.Learner)
+	}
+	// The recovery token is a credential and must not come back out.
+	if strings.Contains(res.Body.String(), token) || strings.Contains(res.Body.String(), "access_token") {
+		t.Errorf("the response echoes the reset token:\n%s", res.Body.String())
+	}
+
+	fresh := sessionCookie(t, res)
+	if fresh.Value == "" || fresh.Value == old.Value {
+		t.Fatalf("expected a new session cookie, got %q", fresh.Value)
+	}
+	if !fresh.HttpOnly || !fresh.Secure {
+		t.Error("the replacement cookie must carry the same flags as the original")
+	}
+	if got := h.get(t, "/api/auth/session", old); got.Code != http.StatusUnauthorized {
+		t.Errorf("the pre-reset cookie still works: %d", got.Code)
+	}
+	if got := h.get(t, "/api/auth/session", fresh); got.Code != http.StatusOK {
+		t.Errorf("the post-reset cookie does not work: %d %s", got.Code, got.Body.String())
+	}
+}
+
+func TestResetPasswordRefusesAnUnusableRequest(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		body func(h authHarness, rec *identitytest.Recovery) string
+		want int
+	}{
+		{"no body at all", func(authHarness, *identitytest.Recovery) string { return "" }, http.StatusBadRequest},
+		{"no token", func(authHarness, *identitytest.Recovery) string {
+			return `{"password":"a much better passphrase"}`
+		}, http.StatusBadRequest},
+		{"a token that is not a JWT", func(authHarness, *identitytest.Recovery) string {
+			return `{"access_token":"not.a.jwt","password":"a much better passphrase"}`
+		}, http.StatusUnauthorized},
+		{"a weak password", func(h authHarness, rec *identitytest.Recovery) string {
+			return `{"access_token":"` + rec.Token(h.provider, "learner@example.com") + `","password":"short"}`
+		}, http.StatusBadRequest},
+		{"an ordinary sign-in token", func(h authHarness, rec *identitytest.Recovery) string {
+			claims := rec.Claims("learner@example.com")
+			claims["amr"] = []any{map[string]any{"method": "password"}}
+			token := rec.Sign(claims)
+			h.provider.IssueRecoveryToken(token, "learner@example.com")
+			return `{"access_token":"` + token + `","password":"a much better passphrase"}`
+		}, http.StatusUnauthorized},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			h, rec := newResetHarness(t)
+			cookie := sessionCookie(t, h.post(t, "/api/auth/signup", goodCredentials))
+
+			res := h.post(t, "/api/auth/reset-password", tc.body(h, rec), cookie)
+			if res.Code != tc.want {
+				t.Fatalf("status %d, want %d: %s", res.Code, tc.want, res.Body.String())
+			}
+			var envelope struct {
+				Error struct{ Code, Message string } `json:"error"`
+			}
+			if err := json.Unmarshal(res.Body.Bytes(), &envelope); err != nil {
+				t.Fatal(err)
+			}
+			if envelope.Error.Code == "" || envelope.Error.Message == "" {
+				t.Errorf("a refusal must carry the error envelope, got %s", res.Body.String())
+			}
+			// A refused reset changes nothing: the session the browser had still works.
+			if got := h.get(t, "/api/auth/session", cookie); got.Code != http.StatusOK {
+				t.Errorf("a refused reset ended a live session: %d", got.Code)
+			}
+			if len(h.provider.PasswordsSet) != 0 {
+				t.Errorf("a refused reset changed the password: %v", h.provider.PasswordsSet)
+			}
+		})
+	}
+}
+
 // TestSameSiteNoneIsOptInAndForcesSecure covers the split-origin deployment:
 // a frontend and an API on different registrable domains, where a Lax cookie is
 // simply never sent and nothing in the browser says so.

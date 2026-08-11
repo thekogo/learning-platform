@@ -33,11 +33,49 @@ export interface ApiErrorBody {
 
 /**
  * `POST /api/auth/signup` and `POST /api/auth/login`. Phase 1 is email and
- * password only — no reset, no verification, no social sign-in.
+ * password only — no verification, no social sign-in.
+ *
+ * There is a password reset, but it is not a form a Learner can reach: the
+ * platform owner sends the recovery email, and its link is what opens the
+ * screen. See `PasswordResetInput`.
  */
 export interface Credentials {
   email: string;
   password: string;
+}
+
+/**
+ * `POST /api/auth/reset-password` — the second half of a recovery email.
+ *
+ * `access_token` is the short-lived JWT Supabase leaves in the URL fragment
+ * when it redirects the Learner back to the site root. It travels in the body
+ * rather than in an `Authorization` header, because this frontend has none
+ * (ADR-0004): the call goes through the same client as every other, with the
+ * same `credentials: "include"`, and the response is what sets `lp_session`.
+ *
+ * The refresh token that arrives beside it in the fragment is never read, never
+ * stored and never sent. Neither token is written to storage of any kind.
+ */
+export interface PasswordResetInput {
+  access_token: string;
+  password: string;
+}
+
+/**
+ * `POST /api/auth/reset-password` — the same shape as `SignupResult`, and
+ * deliberately its own type, because `signed_in` means something different.
+ *
+ * A completed reset normally sets `lp_session` and `signed_in` is true, which
+ * is what lets the Learner straight into the app with no second sign-in. False
+ * does **not** mean the reset failed: the backend changes the password first
+ * and only then tries to open a session, so false means the password is
+ * genuinely the new one and the provider would not sign them in — every session
+ * the account had, this browser's included, has just been revoked. The only
+ * honest thing to do then is say so and offer the sign-in form.
+ */
+export interface PasswordResetResult {
+  learner: Learner;
+  signed_in: boolean;
 }
 
 /**

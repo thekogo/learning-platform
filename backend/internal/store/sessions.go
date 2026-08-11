@@ -102,3 +102,21 @@ func (s *Store) RevokeWebSession(ctx context.Context, sessionID string) error {
 	}
 	return nil
 }
+
+// RevokeAllForLearner ends every live session one Learner has, and reports how
+// many there were. It is what a password reset means: whoever knew the old
+// password is signed out everywhere, including on the device that was taken.
+//
+// Already-revoked and expired rows are left alone, so the count is the number
+// of sessions this call actually ended.
+func (s *Store) RevokeAllForLearner(ctx context.Context, learnerID string) (int, error) {
+	const q = `
+update web_sessions set revoked_at = now()
+ where learner_id = $1::uuid and revoked_at is null and expires_at > now()`
+
+	tag, err := s.db.Exec(ctx, q, learnerID)
+	if err != nil {
+		return 0, fmt.Errorf("revoking every web session for a learner: %w", err)
+	}
+	return int(tag.RowsAffected()), nil
+}

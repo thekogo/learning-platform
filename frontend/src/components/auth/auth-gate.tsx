@@ -1,11 +1,13 @@
 "use client";
 
-import { createContext, useContext, type ReactNode } from "react";
+import { createContext, useContext, useState, type ReactNode } from "react";
 
 import { readableError } from "@/lib/api/errors";
 import { useLogout, useSession } from "@/lib/api/hooks";
 import type { Learner } from "@/lib/api/types";
+import { takeRecoveryGrant } from "@/lib/auth/recovery";
 import { AuthScreen } from "./auth-screen";
+import { PasswordResetScreen } from "./password-reset-screen";
 import { ErrorState, Spinner } from "@/components/ui";
 
 interface AuthContextValue {
@@ -28,10 +30,35 @@ export function useAuth(): AuthContextValue {
  * signed in. The session itself is an `HttpOnly` `lp_session` cookie that this
  * code cannot see, which is the point — there is no client-side auth state to
  * drift out of step with the server.
+ *
+ * One thing outranks it. A Supabase recovery link lands on the site root with
+ * its credentials in the URL fragment, and the fragment must be off the address
+ * bar before anything else happens — so it is read here, in the first render of
+ * the outermost gate, ahead of the session query, ahead of the root page's
+ * redirect to `/roadmaps`, and ahead of any screen that could mount. The token
+ * then lives in this component's state and nowhere else. See
+ * `lib/auth/recovery.ts`.
  */
 export function AuthGate({ children }: { children: ReactNode }) {
+  const [recovery, setRecovery] = useState(takeRecoveryGrant);
+  const [afterRecovery, setAfterRecovery] = useState<string | null>(null);
   const session = useSession();
   const logout = useLogout();
+
+  // Deliberately before the loading and error branches. Whether the Learner
+  // already has a session has no bearing on a link they just opened, and making
+  // them watch "Checking your session…" first would be pure theatre.
+  if (recovery) {
+    return (
+      <PasswordResetScreen
+        accessToken={recovery.accessToken}
+        onDone={(notice) => {
+          setAfterRecovery(notice ?? null);
+          setRecovery(null);
+        }}
+      />
+    );
+  }
 
   if (session.isPending) {
     return (
@@ -59,7 +86,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
     );
   }
 
-  if (!session.data) return <AuthScreen />;
+  if (!session.data) return <AuthScreen notice={afterRecovery} />;
 
   return (
     <AuthContext.Provider

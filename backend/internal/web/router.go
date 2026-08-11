@@ -73,6 +73,9 @@ func (a *API) Mount(r gin.IRouter) {
 	auth.POST("/signup", a.signup)
 	auth.POST("/login", a.login)
 	auth.POST("/logout", a.logout)
+	// No session middleware: whoever is resetting a password has, by
+	// definition, lost the one they had. The recovery token is the credential.
+	auth.POST("/reset-password", a.resetPassword)
 	auth.GET("/session", a.requireSession, a.session)
 
 	// There is no GET /api/me: it overlapped /api/auth/session, which returns

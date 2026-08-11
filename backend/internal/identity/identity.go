@@ -1,11 +1,15 @@
 // Package identity turns a credential into a Learner id.
 //
-// Two credentials reach this platform and they arrive by different doors:
+// Three credentials reach this platform and they arrive by different doors:
 //
 //   - the browser sends an opaque `lp_session` cookie this backend minted, and
 //     the identity provider's tokens for that session stay in web_sessions;
 //   - an Agent sends an OAuth 2.1 access token Supabase minted, validated
-//     against JWKS with its `aud` checked.
+//     against JWKS with its `aud` checked;
+//   - a browser resetting a password sends the recovery token out of the URL
+//     fragment the provider's reset link redirects to, validated against the
+//     same JWKS with a different `aud` and an `amr` that proves it came from an
+//     email (ResetPassword).
 //
 // Both funnel through this package and nowhere else. Supabase's OAuth server
 // is in beta (ADR-0004, phase-0-findings), so the exit path has to stay short:
@@ -45,6 +49,10 @@ type SessionStore interface {
 	UpdateProviderTokens(ctx context.Context, sessionID, access, refresh string, providerExpiresAt time.Time) error
 	TouchWebSession(ctx context.Context, sessionID string) error
 	RevokeWebSession(ctx context.Context, sessionID string) error
+	// RevokeAllForLearner ends every live session a Learner has and reports how
+	// many it ended. A password reset uses it: the point of resetting a password
+	// is that the sessions opened with the old one stop working.
+	RevokeAllForLearner(ctx context.Context, learnerID string) (int, error)
 }
 
 // Caller is an authenticated Learner plus how they arrived.
@@ -271,6 +279,129 @@ func (a *Authenticator) AuthenticateSession(ctx context.Context, cookieToken str
 	}, nil
 }
 
+// ------------------------------------------------------- password recovery
+
+// A PasswordReset is the outcome of spending a recovery link.
+//
+// The password is changed by the time any of this is filled in, so a reset that
+// could not re-open a session is still a reset: SessionStarted says which
+// happened, and the field the caller must not confuse with success.
+type PasswordReset struct {
+	Learner domain.Learner
+	// CookieToken is the fresh `lp_session` value, empty when no new session was
+	// opened.
+	CookieToken    string
+	SessionStarted bool
+	// RevokedSessions is how many browser sessions the reset ended. It is
+	// logged, not serialised.
+	RevokedSessions int
+	// ProviderSignOutFailed records that the provider would not revoke its own
+	// sessions. The reset stands; the refresh token that travelled through the
+	// browser may not have died with it, which is worth a log line.
+	ProviderSignOutFailed bool
+}
+
+// ResetPassword spends the token behind a password-reset email link.
+//
+// The token arrives from the browser, which got it out of the URL fragment the
+// provider's recovery link redirects to. So it is treated as hostile until
+// three separate things agree: it verifies against the provider's JWKS, it
+// carries the marks of a token minted from an email link rather than from a
+// password sign-in, and the provider still honours it.
+//
+// The last of those cannot be skipped. A recovery token verifies locally for a
+// full hour after it was issued, and its signature stays good even after a
+// newer reset link has superseded it — only the provider knows which link is
+// the live one, so it is asked before anything is changed.
+func (a *Authenticator) ResetPassword(ctx context.Context, recoveryToken, newPassword, userAgent string) (PasswordReset, error) {
+	if a.verifier == nil {
+		return PasswordReset{}, apierr.Unavailable(
+			"Password reset is not configured on this server: JWKS_URL is unset, so a reset token cannot be validated.")
+	}
+	if strings.TrimSpace(recoveryToken) == "" {
+		return PasswordReset{}, apierr.BadRequest(
+			"This request needs the `access_token` the reset link put in the page's URL fragment.")
+	}
+
+	claims, err := a.verifier.VerifyRecovery(ctx, recoveryToken)
+	if err != nil {
+		return PasswordReset{}, err
+	}
+	if claims.Subject == "" {
+		return PasswordReset{}, apierr.Unauthenticated(
+			"That reset token carries no `sub` claim, so it cannot identify an account.")
+	}
+	// Before the provider hears about it: a password we would refuse anyway is
+	// not worth a round trip, and rejecting it after the account has been
+	// touched would be worse than rejecting it now.
+	if err := checkPassword(newPassword); err != nil {
+		return PasswordReset{}, err
+	}
+
+	user, err := a.provider.CurrentUser(ctx, recoveryToken)
+	if err != nil {
+		return PasswordReset{}, err
+	}
+	// The token said who it was for and so did the provider. They agreeing is
+	// what lets the Learner be resolved from `sub` further down.
+	if user.ID != claims.Subject {
+		return PasswordReset{}, apierr.Unauthenticated(
+			"That reset token does not match the account the identity provider says it belongs to.")
+	}
+	email := orEmail(user.Email, claims.Email)
+
+	if err := a.provider.SetPassword(ctx, recoveryToken, newPassword); err != nil {
+		return PasswordReset{}, err
+	}
+
+	// Past this line the password has changed and the link is spent, so what a
+	// failure means changes with it. The two steps that finish the *reset* —
+	// finding the Learner and ending their sessions — still fail loudly, because
+	// a reset that left the old sessions running has not done the thing it is
+	// for. Everything after them is about opening a new session, which is a
+	// convenience, and is allowed to fail quietly.
+	out := PasswordReset{}
+	learner, err := a.directory.EnsureLearner(ctx, claims.Subject, email)
+	if err != nil {
+		return PasswordReset{}, err
+	}
+	out.Learner = learner
+
+	revoked, err := a.sessions.RevokeAllForLearner(ctx, learner.ID)
+	if err != nil {
+		return PasswordReset{}, err
+	}
+	out.RevokedSessions = revoked
+
+	// Best effort, and deliberately before the new session is opened: a global
+	// sign-out kills every provider session this account has, so one opened
+	// first would be killed along with the rest.
+	if err := a.provider.SignOutEverywhere(ctx, recoveryToken); err != nil {
+		out.ProviderSignOutFailed = true
+	}
+
+	// The new password is the credential now, so it is what the new session is
+	// opened with. Signing in here rather than reusing the recovery token is
+	// what makes the session an ordinary one: it owns a refresh token the
+	// global sign-out did not revoke, and the transparent refresh in
+	// AuthenticateSession keeps working.
+	//
+	// A provider that will not sign the Learner in — rate limiting, or a project
+	// that demands a confirmed email — leaves them with a changed password and
+	// no session, which is the truth and is said as such.
+	session, err := a.provider.SignIn(ctx, email, newPassword)
+	if err != nil || session.AccessToken == "" {
+		return out, nil
+	}
+	signedIn, err := a.startSession(ctx, learner, session, userAgent)
+	if err != nil {
+		return out, nil
+	}
+	out.CookieToken = signedIn.CookieToken
+	out.SessionStarted = true
+	return out, nil
+}
+
 // ---------------------------------------------------------------- consent
 
 // AuthorizationDetails describes the Agent authorization a Learner has been
@@ -393,6 +524,13 @@ func checkCredentials(email, password string) error {
 	if email == "" || !strings.Contains(email, "@") {
 		return apierr.BadRequest("Enter an email address.")
 	}
+	return checkPassword(password)
+}
+
+// checkPassword is the half of checkCredentials a password reset can use: it
+// has a token rather than an email, and the rule a new password must meet is
+// the same rule a first one does.
+func checkPassword(password string) error {
 	if len(password) < 8 {
 		return apierr.BadRequest("Choose a password of at least 8 characters.")
 	}

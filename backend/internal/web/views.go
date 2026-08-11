@@ -28,6 +28,18 @@ type SignupView struct {
 	SignedIn bool                `json:"signed_in"`
 }
 
+// PasswordResetView is POST /api/auth/reset-password.
+//
+// It is the same shape as SignupView and deliberately a separate type, because
+// `signed_in` means something different here: false does not mean the account
+// is unconfirmed, it means the password was changed and the provider would not
+// open a new session, so the Learner must sign in with the password they have
+// just chosen.
+type PasswordResetView struct {
+	Learner  service.LearnerView `json:"learner"`
+	SignedIn bool                `json:"signed_in"`
+}
+
 // AuthorizationRequestView is `AuthorizationRequest` — GET
 // /api/oauth/authorization, the consent screen.
 //

@@ -175,6 +175,35 @@ func (s *Sessions) RevokeWebSession(_ context.Context, sessionID string) error {
 	return nil
 }
 
+// RevokeAllForLearner implements identity.SessionStore, counting only the rows
+// it actually ended, exactly as the SQL does.
+func (s *Sessions) RevokeAllForLearner(_ context.Context, learnerID string) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n := 0
+	for _, ws := range s.rows {
+		if ws.LearnerID != learnerID || s.isRevoked(ws.ID) || !ws.ExpiresAt.After(time.Now()) {
+			continue
+		}
+		s.Revoked = append(s.Revoked, ws.ID)
+		n++
+	}
+	return n, nil
+}
+
+// LiveFor reports how many of a Learner's sessions are still usable.
+func (s *Sessions) LiveFor(learnerID string) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n := 0
+	for _, ws := range s.rows {
+		if ws.LearnerID == learnerID && !s.isRevoked(ws.ID) && ws.ExpiresAt.After(time.Now()) {
+			n++
+		}
+	}
+	return n
+}
+
 // StoredTokenHashes returns the hex of every stored token hash, so a test can
 // prove the cookie value itself was never written.
 func (s *Sessions) StoredTokenHashes() []string {
@@ -233,6 +262,23 @@ type Provider struct {
 	Refreshes int
 	// SignedOut records the access tokens passed to SignOut.
 	SignedOut []string
+	// SignInFails makes SignIn fail even with the right password, as a provider
+	// rate-limiting the token endpoint does. It is how the reset path's "the
+	// password changed but no session could be opened" branch is reached.
+	SignInFails bool
+
+	// RecoveryTokens maps a recovery access token onto the email it was issued
+	// for. A token that is absent is one the provider no longer honours —
+	// superseded by a newer reset link, or spent — which is the state a
+	// signature check cannot see.
+	RecoveryTokens map[string]string
+	// UserReads records the tokens passed to CurrentUser, so a test can prove
+	// the provider was not reached at all.
+	UserReads []string
+	// PasswordsSet records every SetPassword call, in order.
+	PasswordsSet []RecordedPassword
+	// SignedOutEverywhere records the tokens passed to SignOutEverywhere.
+	SignedOutEverywhere []string
 	// Authorizations is what the OAuth server will say about each pending
 	// authorization id. An id that is absent is unknown, exactly as an expired
 	// one is.
@@ -254,12 +300,40 @@ type RecordedDecision struct {
 	Decision        identity.Decision
 }
 
+// A RecordedPassword is one call to SetPassword.
+type RecordedPassword struct {
+	Email    string
+	Password string
+}
+
 // NewProvider returns a Provider with no accounts.
 func NewProvider() *Provider {
 	return &Provider{
 		Accounts:       map[string]string{},
 		Authorizations: map[string]identity.AuthorizationRequest{},
+		RecoveryTokens: map[string]string{},
 	}
+}
+
+// Subject is the account id this fake gives the holder of an email address. It
+// is exported because a test that signs a recovery token has to put the same
+// value in `sub`, or the token names an account the provider has never heard of.
+func Subject(email string) string { return "provider-user-" + email }
+
+// IssueRecoveryToken tells the fake to honour token as a live recovery token
+// for email, the way mailing a reset link does.
+func (p *Provider) IssueRecoveryToken(token, email string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.RecoveryTokens[token] = email
+}
+
+// SupersedeRecoveryToken makes the fake stop honouring a token whose signature
+// is still perfectly good — a link the Learner asked to replace.
+func (p *Provider) SupersedeRecoveryToken(token string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	delete(p.RecoveryTokens, token)
 }
 
 // ErrRejected is what the fake provider returns for bad credentials.
@@ -280,10 +354,58 @@ func (p *Provider) SignUp(_ context.Context, email, password string) (identity.P
 func (p *Provider) SignIn(_ context.Context, email, password string) (identity.ProviderSession, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if p.SignInFails {
+		return identity.ProviderSession{}, ErrRejected
+	}
 	if stored, ok := p.Accounts[email]; !ok || stored != password {
 		return identity.ProviderSession{}, ErrRejected
 	}
 	return p.issue(email), nil
+}
+
+// CurrentUser implements identity.Provider. A token the fake no longer holds is
+// refused exactly as a superseded reset link is.
+func (p *Provider) CurrentUser(_ context.Context, accessToken string) (identity.ProviderUser, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.UserReads = append(p.UserReads, accessToken)
+	email, ok := p.RecoveryTokens[accessToken]
+	if !ok {
+		return identity.ProviderUser{}, apierr.Unauthenticated(
+			"That password-reset link is no longer valid. Ask for a new one and use the newest email.")
+	}
+	return identity.ProviderUser{ID: Subject(email), Email: email}, nil
+}
+
+// SetPassword implements identity.Provider.
+func (p *Provider) SetPassword(_ context.Context, accessToken, password string) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	email, ok := p.RecoveryTokens[accessToken]
+	if !ok {
+		return apierr.Unauthenticated(
+			"That password-reset link is no longer valid. Ask for a new one and use the newest email.")
+	}
+	p.Accounts[email] = password
+	p.PasswordsSet = append(p.PasswordsSet, RecordedPassword{Email: email, Password: password})
+	return nil
+}
+
+// SignOutEverywhere implements identity.Provider. Every recovery token for the
+// account stops being honoured, which is what a global sign-out does to the
+// sessions those tokens belong to.
+func (p *Provider) SignOutEverywhere(_ context.Context, accessToken string) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.SignedOutEverywhere = append(p.SignedOutEverywhere, accessToken)
+	if email, ok := p.RecoveryTokens[accessToken]; ok {
+		for token, owner := range p.RecoveryTokens {
+			if owner == email {
+				delete(p.RecoveryTokens, token)
+			}
+		}
+	}
+	return nil
 }
 
 // Refresh implements identity.Provider.

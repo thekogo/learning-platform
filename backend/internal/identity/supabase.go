@@ -82,6 +82,20 @@ type Provider interface {
 	Refresh(ctx context.Context, refreshToken string) (ProviderSession, error)
 	SignOut(ctx context.Context, accessToken string) error
 
+	// The recovery trio acts as the person a recovery token names, so all three
+	// take that token rather than the anon key.
+	//
+	// CurrentUser is not a convenience: a recovery token verifies locally for a
+	// full hour, and a signature says nothing about whether the session behind
+	// it has since been revoked — by a newer reset link, or by a sign-out. Only
+	// the provider knows that, so it is asked.
+	CurrentUser(ctx context.Context, accessToken string) (ProviderUser, error)
+	SetPassword(ctx context.Context, accessToken, password string) error
+	// SignOutEverywhere revokes every session the account has, not only the one
+	// this token belongs to. A reset link travels through the browser's URL
+	// fragment, so the refresh token it arrived with has to die with it.
+	SignOutEverywhere(ctx context.Context, accessToken string) error
+
 	// The consent pair takes the *Learner's* access token, never the anon key:
 	// the provider binds an authorization request to whoever's bearer token
 	// asks about it, and refuses the key outright (phase-0-findings).
@@ -92,7 +106,7 @@ type Provider interface {
 // SupabaseAuth talks to Supabase Auth's REST API by hand.
 //
 // Deliberately not a Supabase client library: ADR-0004 makes portability a
-// standing constraint, and four HTTP calls are a smaller hostage than a
+// standing constraint, and a handful of HTTP calls are a smaller hostage than a
 // dependency. Replacing the provider means replacing this type.
 type SupabaseAuth struct {
 	baseURL string
@@ -173,6 +187,40 @@ func (s *SupabaseAuth) Refresh(ctx context.Context, refreshToken string) (Provid
 // SignOut revokes the provider's own session for an access token.
 func (s *SupabaseAuth) SignOut(ctx context.Context, accessToken string) error {
 	return s.post(ctx, "/auth/v1/logout", accessToken, struct{}{}, nil)
+}
+
+// CurrentUser reads the account an access token belongs to, which is also the
+// one question that says whether the provider still honours the token.
+func (s *SupabaseAuth) CurrentUser(ctx context.Context, accessToken string) (ProviderUser, error) {
+	var out struct {
+		ID    string `json:"id"`
+		Email string `json:"email"`
+	}
+	if err := s.request(ctx, http.MethodGet, "/auth/v1/user", accessToken, nil, &out, recoveryError); err != nil {
+		return ProviderUser{}, err
+	}
+	if out.ID == "" {
+		return ProviderUser{}, apierr.Unavailable(
+			"The identity provider accepted the reset token but returned no account id.")
+	}
+	return ProviderUser{ID: out.ID, Email: out.Email}, nil
+}
+
+// SetPassword changes the password of the account the access token names. It is
+// the same endpoint the provider's own client uses, and it needs no old
+// password: possession of a recovery token is the proof.
+func (s *SupabaseAuth) SetPassword(ctx context.Context, accessToken, password string) error {
+	return s.request(ctx, http.MethodPut, "/auth/v1/user", accessToken,
+		map[string]string{"password": password}, nil, recoveryError)
+}
+
+// SignOutEverywhere revokes every session of the account behind accessToken.
+//
+// `scope=global` is the difference from SignOut: a reset that leaves the
+// refresh token the recovery link travelled with alive has not locked anybody
+// out of anything.
+func (s *SupabaseAuth) SignOutEverywhere(ctx context.Context, accessToken string) error {
+	return s.post(ctx, "/auth/v1/logout?scope=global", accessToken, struct{}{}, nil)
 }
 
 // AuthorizationDetails reads the pending authorization request the Learner has
@@ -426,6 +474,21 @@ func consentError(status int, raw []byte) error {
 		// and deliberately indistinguishable from an expired one.
 		return apierr.NotFound(
 			"That authorization request is unknown or has expired. Start connecting the Agent again.")
+	default:
+		return providerError(status, raw)
+	}
+}
+
+// recoveryError translates a refusal from the endpoints a recovery token is
+// spent on. A 401 there is not a wrong password and not a dead browser session:
+// it is a reset link that has already been used, been superseded by a newer
+// one, or expired — and the only thing the person can do about it is ask for
+// another.
+func recoveryError(status int, raw []byte) error {
+	switch status {
+	case http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound:
+		return apierr.Unauthenticated(
+			"That password-reset link is no longer valid. Ask for a new one and use the newest email.")
 	default:
 		return providerError(status, raw)
 	}

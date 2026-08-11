@@ -103,11 +103,47 @@ authenticates against the same user store. Go only owns the *channel*.
 | `POST` | `/api/auth/login` | `{email, password}` — sets the `lp_session` cookie |
 | `POST` | `/api/auth/logout` | Revokes the session and clears the cookie |
 | `GET` | `/api/auth/session` | Current Learner, or 401 |
+| `POST` | `/api/auth/reset-password` | `{access_token, password}` — completes a recovery started from the Supabase dashboard. Sets a fresh `lp_session` cookie |
 
 Provider tokens are refreshed transparently by the session middleware when
 `provider_expires_at` is near — the frontend never sees a refresh, and there is no refresh
-endpoint. Password reset, email verification, and social sign-in are Phase 1.5; Phase 1 is
-email and password only.
+endpoint. Email verification and social sign-in are Phase 1.5; Phase 1 is email and password
+only.
+
+### Completing a password reset
+
+There is no "forgot password" endpoint. A Learner who is locked out contacts the platform
+owner, who sends a recovery email from the Supabase dashboard — see the *Deferred* table in
+[delivery-phases](./delivery-phases.md) for why self-service waits.
+
+That link is verified by Supabase, which then redirects to the site root with an access token
+and a refresh token in the URL fragment. The frontend strips the fragment before issuing any
+request, keeps the access token in memory only, and posts it here. `refresh_token` is ignored
+entirely — never read, never stored, never sent.
+
+The backend then, in order:
+
+1. Verifies the JWT against the project JWKS, requiring `aud: authenticated` and an `amr`
+   entry with `method: otp`. The `amr` check is what stops an ordinary login session from
+   being replayed as a password reset; the `aud` check is what stops an Agent token, whose
+   audience is this resource server.
+2. Confirms with Supabase that the session is still live, so a superseded recovery link
+   cannot still set a password on the strength of a valid signature alone.
+3. Applies the same minimum-length rule as signup, before the provider is called.
+4. Sets the password through Supabase.
+5. Revokes **every** `web_sessions` row for that Learner. Supabase does not know about that
+   table, and the usual reason to reset a password is the suspicion that somebody else is
+   signed in.
+6. Calls Supabase's global logout, killing the refresh token that travelled through the URL.
+7. Mints a fresh `lp_session`, so the Learner is signed in without retyping the password
+   they just chose.
+
+The reset is recorded with `slog` and nothing else — no table, until there is a question that
+needs one.
+
+Why the token is allowed to pass through the browser at all, given that nothing else is:
+[ADR-0004](./adr/0004-supabase-is-postgres-plus-an-authorization-server.md), *Amended: a
+recovery token reaches the browser*.
 
 ### Agent authorization — the consent screen
 

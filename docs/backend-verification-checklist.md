@@ -490,7 +490,10 @@ backend is verified.
 
 ## Things this list deliberately does not cover
 
-- **Password reset, email verification, social sign-in.** Phase 1.5.
+- **Self-service password reset, email verification, social sign-in.** Phase 1.5. Completing
+  a reset started from the Supabase dashboard *is* built — `POST /api/auth/reset-password`,
+  covered by its own tests — but nothing in this list exercises it end to end, because the
+  trigger is a human clicking a button in a dashboard.
 - **Load or concurrency.** The idempotency race is covered by unit tests; nothing here is
   sized for traffic that does not exist yet.
 - **Cloud Run cold starts.** Statelessness makes scale-to-zero safe by construction

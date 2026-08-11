@@ -6,6 +6,7 @@ import { afterAll, afterEach, beforeAll, vi } from "vitest";
 
 import { handlers } from "@/mocks/handlers";
 import { hardReset } from "@/mocks/db";
+import { resetRecoveryGrantForTests } from "@/lib/auth/recovery";
 
 /**
  * The tests run against the same mock handlers the browser uses, so what they
@@ -20,6 +21,12 @@ afterEach(() => {
   cleanup();
   server.resetHandlers();
   hardReset();
+
+  // A recovery fragment is read once per page load, and each test is a new
+  // page load. Both halves of that have to be put back: the address, and the
+  // reader's memory of having already looked at it.
+  window.history.replaceState(null, "", "/");
+  resetRecoveryGrantForTests();
 });
 
 afterAll(() => server.close());

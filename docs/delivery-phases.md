@@ -64,5 +64,6 @@ Held back deliberately, each with a stated reason:
 | Open-ended Quiz questions marked by the Agent | Loses immediate feedback, which is what makes a Quiz worth taking |
 | Spaced repetition | Depends on Attempt and Confidence history existing at volume |
 | Email notifications | Deliverability, templates, and unsubscribe handling cost more than the reach is worth |
+| Self-service password reset | Needs a sending domain and custom SMTP first — the built-in mailer is capped at 2 messages an hour project-wide. The owner triggers recovery from the Supabase dashboard until then |
 | Per-resource OAuth scopes | A read-only Agent cannot author, which is the Agent's whole job |
 | Time-spent tracking | Vanity data; nothing consumes it |

@@ -26,6 +26,8 @@ import type {
   MilestoneProgress,
   MilestoneProgressInput,
   MarkedAttempt,
+  PasswordResetInput,
+  PasswordResetResult,
   Quiz,
   RoadmapDetail,
   RoadmapListResponse,
@@ -89,6 +91,20 @@ export const api = {
   /** `POST /api/auth/login` — the response sets the `lp_session` cookie. */
   login: (credentials: Credentials) =>
     request<Learner>("/auth/login", { method: "POST", body: credentials }),
+
+  /**
+   * `POST /api/auth/reset-password` — finishes a recovery email.
+   *
+   * The Supabase `access_token` from the link's fragment goes in the body; the
+   * backend verifies it and, on success, normally sets `lp_session` on the
+   * response, so a completed reset is also a sign-in. `signed_in` says whether
+   * it managed to — see `PasswordResetResult`; false is still a success.
+   *
+   * A 401 here is not a lapsed session: it means the link itself is spent —
+   * older than its hour, already used, or replaced by a newer recovery email.
+   */
+  resetPassword: (input: PasswordResetInput) =>
+    request<PasswordResetResult>("/auth/reset-password", { method: "POST", body: input }),
 
   /** `POST /api/auth/logout` — revokes the session and clears the cookie. */
   logout: () => request<void>("/auth/logout", { method: "POST" }),

@@ -42,6 +42,7 @@ import {
   mutate,
   progressFor,
   resetDemo,
+  setPasswordAndSignIn,
   setProgress,
   signIn,
   signOut,
@@ -51,6 +52,14 @@ import {
 
 const BASE = "/api";
 const MIN_PASSWORD_LENGTH = 8;
+
+/**
+ * Stands in for "this recovery token is older than an hour, already spent, or
+ * superseded by a newer email". The real endpoint learns that from Supabase; a
+ * mock has no clock to consult, so the demo says it with a prefix and the tests
+ * override this handler outright when they want the failure.
+ */
+const SPENT_TOKEN_PREFIX = "expired";
 
 function fail(status: number, code: string, message: string) {
   return HttpResponse.json({ error: { code, message } }, { status });
@@ -177,6 +186,59 @@ export const handlers = [
       return fail(401, "unauthenticated", "That email and password do not match an account.");
     }
     return HttpResponse.json(currentLearner());
+  }),
+
+  /**
+   * The second half of a recovery email.
+   *
+   * Supabase verifies the emailed link itself and redirects the Learner to the
+   * site root with an `access_token` in the URL fragment; the browser hands that
+   * token straight here and keeps none of it. Verifying it is the real
+   * endpoint's job — it then sets `lp_session`, which makes a successful reset a
+   * sign-in too, and that is the part worth mirroring here.
+   *
+   * `signed_in` is on the wire for the same reason it is on signup: the real
+   * backend changes the password first and only then tries to open a session,
+   * so it can honestly answer false. This mock always manages it.
+   */
+  http.post(`${BASE}/auth/reset-password`, async ({ request }) => {
+    await think();
+    const body = (await request.json().catch(() => ({}))) as {
+      access_token?: string;
+      password?: string;
+    };
+    const accessToken = body.access_token ?? "";
+    const password = body.password ?? "";
+
+    // A missing token is a malformed request; a spent one is a refused
+    // credential. The real backend separates them by status and gives both its
+    // standard `apierr` code, so this does too — there is no `invalid_token`
+    // or `weak_password` anywhere in the API and inventing one here would let
+    // the frontend match on a code that never arrives.
+    if (!accessToken) {
+      return fail(
+        400,
+        "bad_request",
+        "This request needs the `access_token` the reset link put in the page's URL fragment.",
+      );
+    }
+    if (accessToken.startsWith(SPENT_TOKEN_PREFIX)) {
+      return fail(
+        401,
+        "unauthenticated",
+        "That reset link is no longer valid: it has expired, has already been used, or a newer one has replaced it.",
+      );
+    }
+    if (password.length < MIN_PASSWORD_LENGTH) {
+      return fail(
+        400,
+        "bad_request",
+        `Choose a password of at least ${MIN_PASSWORD_LENGTH} characters.`,
+      );
+    }
+
+    setPasswordAndSignIn(password);
+    return HttpResponse.json({ learner: currentLearner(), signed_in: true });
   }),
 
   http.post(`${BASE}/auth/logout`, async () => {
