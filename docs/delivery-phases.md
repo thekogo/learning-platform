@@ -40,8 +40,10 @@ freely and forever.
 - Web: read Milestones, mark completion, rate Confidence, take Quizzes with immediate marks
 - Onboarding page: per-client connection instructions and a live connection indicator
 
-The schema carries `owner_id`, `forked_from`, and version columns from the first migration
-even though nothing reads them yet. Designing them in is cheap; retrofitting them is not.
+The schema carries `owner_id` and `forked_from` from the first migration even though nothing
+reads them yet. Designing them in is cheap; retrofitting them is not. A `revision` counter
+for optimistic locking is not part of this: it arrives later, on `milestones` and `quizzes`
+only, per [ADR-0005](./adr/0005-optimistic-revision-alongside-pessimistic-locking.md).
 
 ## Phase 1.5 — sharing, as one indivisible piece
 

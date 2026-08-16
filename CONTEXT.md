@@ -39,6 +39,14 @@ An assessment attached to a Milestone, used to check whether the Learner absorbe
 Made of questions with fixed correct answers, so the platform can mark it without an Agent.
 _Avoid_: Test, exam, assessment
 
+**Revision**:
+A count of edits to one Milestone or Quiz's live content on the Draft, returned by every
+read and checked by every write so a stale edit is rejected instead of silently overwriting
+a newer one. Not a Published Version: a Revision only exists on the Draft, and resets to 1
+the moment a Fork creates a fresh row. See
+[ADR-0005](./docs/adr/0005-optimistic-revision-alongside-pessimistic-locking.md).
+_Avoid_: Version (reserved for Published Version), content hash, etag
+
 ### Sharing
 
 **Draft**:
