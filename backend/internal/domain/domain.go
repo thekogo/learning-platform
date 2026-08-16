@@ -92,6 +92,10 @@ type Quiz struct {
 	ID          string
 	MilestoneID string
 	Questions   []Question
+	// Revision counts edits to this Quiz's questions, independently of its
+	// Milestone's own Revision — see ADR-0005. Only meaningful on a live
+	// Quiz; a Published one carries no revision concept at all.
+	Revision int
 }
 
 // Reference is a stored outside source.
@@ -115,6 +119,23 @@ type Milestone struct {
 	References     []Reference
 	CreatedAt      time.Time
 	UpdatedAt      time.Time
+	// Revision counts edits to this Milestone's title/body/References,
+	// independently of its Quiz's own Revision — see ADR-0005. Only
+	// meaningful on a live Milestone; a Published one carries no revision
+	// concept at all.
+	Revision int
+}
+
+// MilestoneHistoryEntry is one snapshot of a Milestone's editable content,
+// taken just before an overwriting write — the ring buffer ADR-0005's
+// restore_milestone_version reads from. Newest first when listed.
+type MilestoneHistoryEntry struct {
+	ID          string
+	MilestoneID string
+	Title       string
+	Body        string
+	References  []Reference
+	CapturedAt  time.Time
 }
 
 // Roadmap is a stored Roadmap.

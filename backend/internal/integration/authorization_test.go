@@ -71,7 +71,7 @@ func TestOneLearnerCannotTouchAnother(t *testing.T) {
 			return err
 		}},
 		{"rewrite a Milestone", func() error {
-			_, err := f.svc.UpdateMilestone(f.ctx, stranger.ID, "", roadmapID, milestoneID, &newTitle, &empty, nil, false)
+			_, err := f.svc.UpdateMilestone(f.ctx, stranger.ID, "", roadmapID, milestoneID, &newTitle, &empty, nil, false, nil)
 			return err
 		}},
 		{"delete a Milestone", func() error {

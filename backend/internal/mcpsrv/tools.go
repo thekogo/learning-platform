@@ -40,12 +40,29 @@ type addMilestoneInput struct {
 }
 
 type updateMilestoneInput struct {
-	ClientRequestID string                  `json:"client_request_id,omitempty" jsonschema:"An id you generate for this write. Retry with the same value after a timeout and the original response is returned instead of writing twice."`
-	RoadmapID       string                  `json:"roadmap_id" jsonschema:"Id of the Roadmap the Milestone belongs to."`
-	MilestoneID     string                  `json:"milestone_id" jsonschema:"Id of the Milestone to revise."`
-	Title           *string                 `json:"title,omitempty" jsonschema:"New title. Omit to leave it as it is."`
-	Body            *string                 `json:"body,omitempty" jsonschema:"New material, Markdown, at most 20 KB. Omit to leave it as it is."`
-	References      []domain.ReferenceInput `json:"references,omitempty" jsonschema:"Replaces the whole list of References; must still have at least one entry. Omit to keep the existing ones."`
+	ClientRequestID  string                  `json:"client_request_id,omitempty" jsonschema:"An id you generate for this write. Retry with the same value after a timeout and the original response is returned instead of writing twice."`
+	RoadmapID        string                  `json:"roadmap_id" jsonschema:"Id of the Roadmap the Milestone belongs to."`
+	MilestoneID      string                  `json:"milestone_id" jsonschema:"Id of the Milestone to revise."`
+	Title            *string                 `json:"title,omitempty" jsonschema:"New title. Omit to leave it as it is."`
+	Body             *string                 `json:"body,omitempty" jsonschema:"New material, Markdown, at most 20 KB. Omit to leave it as it is."`
+	References       []domain.ReferenceInput `json:"references,omitempty" jsonschema:"Replaces the whole list of References; must still have at least one entry. Omit to keep the existing ones."`
+	ExpectedRevision *int                    `json:"expected_revision,omitempty" jsonschema:"The Milestone's current revision, from get_milestone. If given and it no longer matches, the write is rejected as a conflict instead of silently overwriting a change you have not seen. Omit to overwrite unconditionally."`
+}
+
+// milestoneRef names one Milestone, for get_milestone.
+type milestoneRef struct {
+	RoadmapID   string `json:"roadmap_id" jsonschema:"Id of the Roadmap the Milestone belongs to."`
+	MilestoneID string `json:"milestone_id" jsonschema:"Id of the Milestone to read."`
+}
+
+type getMilestonesInput struct {
+	RoadmapID    string   `json:"roadmap_id" jsonschema:"Id of the Roadmap the Milestones belong to."`
+	MilestoneIDs []string `json:"milestone_ids" jsonschema:"Up to 30 Milestone ids to read in one call — the most a Roadmap can ever hold."`
+}
+
+// milestoneDetailList is what get_milestones answers with.
+type milestoneDetailList struct {
+	Milestones []service.AgentMilestoneDetail `json:"milestones"`
 }
 
 type deleteMilestoneInput struct {
@@ -140,8 +157,34 @@ func (s *Server) addTools(srv *mcp.Server, learnerID string) {
 		Description: descUpdateMilestone,
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in updateMilestoneInput) (*mcp.CallToolResult, service.MilestoneWritten, error) {
 		out, err := s.svc.UpdateMilestone(ctx, learnerID, in.ClientRequestID, in.RoadmapID, in.MilestoneID,
-			in.Title, in.Body, in.References, in.References != nil)
+			in.Title, in.Body, in.References, in.References != nil, in.ExpectedRevision)
 		return nil, out, toolError(err)
+	})
+
+	mcp.AddTool(srv, &mcp.Tool{
+		Name:        service.ToolGetMilestone,
+		Title:       "Read a Milestone",
+		Description: descGetMilestone,
+		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in milestoneRef) (*mcp.CallToolResult, service.AgentMilestoneDetail, error) {
+		out, err := s.svc.GetMilestoneForAgent(ctx, learnerID, in.RoadmapID, in.MilestoneID)
+		return nil, out, toolError(err)
+	})
+
+	mcp.AddTool(srv, &mcp.Tool{
+		Name:        service.ToolGetMilestones,
+		Title:       "Read several Milestones",
+		Description: descGetMilestones,
+		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in getMilestonesInput) (*mcp.CallToolResult, milestoneDetailList, error) {
+		items, err := s.svc.GetMilestonesForAgent(ctx, learnerID, in.RoadmapID, in.MilestoneIDs)
+		if err != nil {
+			return nil, milestoneDetailList{}, toolError(err)
+		}
+		if items == nil {
+			items = []service.AgentMilestoneDetail{}
+		}
+		return nil, milestoneDetailList{Milestones: items}, nil
 	})
 
 	mcp.AddTool(srv, &mcp.Tool{

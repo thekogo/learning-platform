@@ -43,6 +43,12 @@ are low, and then revise with update_milestone or update_quiz. Author a new
 Roadmap with create_roadmap only when the Learner wants a new goal. Call
 publish_roadmap once a Roadmap you own is ready for the Learner to share.
 
+Before revising a Milestone you did not just write yourself, call
+get_milestone first — it is the only way to read a Milestone's current body
+back, and its revision is what update_milestone's optional expected_revision
+checks against. Without it you are editing blind, which is how a careful
+partial change turns into an accidental full overwrite.
+
 Two rules worth knowing before your first write:
 
   * Every Milestone must cite at least one Reference. This is the platform's
@@ -127,7 +133,9 @@ response's roadmap_id becomes the Fork's, with forked: true, and every later
 call must use it, not the id you sent here.` + idempotencyNote
 
 const descUpdateMilestone = `Revise one Milestone. Every field is optional — send only what changes, so
-fixing a title does not cost 20 KB of resent body.
+fixing a title does not cost 20 KB of resent body. To insert or rewrite one
+part of a long body without resending the whole thing, prefer
+append_to_milestone or patch_milestone_section instead of resending body here.
 
 This is the tool to reach for after reading get_progress and
 get_attempt_detail: rewrite the material where the Learner scored badly or
@@ -138,11 +146,44 @@ and the new list must still cite at least one — the rule holds on every write,
 not only on create. Omit references entirely to keep the existing ones.
 Progress, Confidence and Attempts survive an update untouched.
 
+expected_revision is optional. Pass the revision get_milestone (or this same
+tool's last response) gave you, and a write that would clobber a change you
+have not seen is rejected as a conflict instead of silently applying — the
+error tells you to call get_milestone again. Omit it to overwrite
+unconditionally, as before. The write itself is never destructive in the way
+it might feel: the previous title/body/references are kept in a short history
+you can read back and restore with get_milestone_history and
+restore_milestone_version.
+
 If this Milestone's Roadmap is one this Learner reached by sharing rather than
 owns, this call transparently creates a Fork and edits the copy there instead
 — the response's roadmap_id and milestone_id become the Fork's, with
-forked: true, and every later call must use them, not the ids you sent
-here.` + idempotencyNote
+forked: true, and every later call must use them, not the ids you sent here.
+A Fork's Milestones start at revision 1 regardless of what you last read, so
+an expected_revision held from before the fork will be rejected too — the
+error says so explicitly.` + idempotencyNote
+
+const descGetMilestone = `Read one Milestone in full: title, ordinal, body (the whole Markdown, not a
+summary), References, its Quiz if it has one — with the answer key, since you
+are the one who may need to fix a distractor or a correct-choice flag, not the
+Learner reading it on the website — its current revision, and the calling
+Learner's own progress and Confidence on it (null if they have never enrolled
+in this Roadmap at all yet).
+
+Call this before any partial edit: append_to_milestone, patch_milestone_section
+and update_milestone's optional expected_revision all need the revision this
+returns, and you cannot safely decide where a heading-addressed edit belongs
+without reading the body first. Works the same for a Roadmap you own and one
+you are only pinned to via sharing.
+
+This is the fix for the one thing that used to force a full rewrite every
+time: without this call an Agent can write a Milestone's body but never read
+it back, so every partial fix became a full overwrite. Read first.`
+
+const descGetMilestones = `Read several Milestones of one Roadmap in one call — the same shape
+get_milestone answers with, once per id, capped at 30 (the most a Roadmap can
+ever hold). Useful before merge_milestones, or when deciding where new
+material belongs without a round trip per Milestone.`
 
 const descDeleteMilestone = `Remove one Milestone from a Roadmap. The remaining Milestones are renumbered so
 the suggested order stays contiguous.

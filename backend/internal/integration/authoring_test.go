@@ -462,7 +462,7 @@ func TestUpdateMilestoneStillNeedsAReference(t *testing.T) {
 	}
 
 	empty := []domain.ReferenceInput{}
-	_, err = f.svc.UpdateMilestone(f.ctx, owner.ID, "", created.RoadmapID, created.MilestoneIDs[0], nil, nil, empty, true)
+	_, err = f.svc.UpdateMilestone(f.ctx, owner.ID, "", created.RoadmapID, created.MilestoneIDs[0], nil, nil, empty, true, nil)
 	if err == nil {
 		t.Fatal("stripping the last Reference should be refused")
 	}
@@ -475,7 +475,7 @@ func TestUpdateMilestoneStillNeedsAReference(t *testing.T) {
 
 	// Omitting references leaves them alone.
 	title := "Ownership, revisited"
-	if _, err := f.svc.UpdateMilestone(f.ctx, owner.ID, "", created.RoadmapID, created.MilestoneIDs[0], &title, nil, nil, false); err != nil {
+	if _, err := f.svc.UpdateMilestone(f.ctx, owner.ID, "", created.RoadmapID, created.MilestoneIDs[0], &title, nil, nil, false, nil); err != nil {
 		t.Fatalf("updating the title: %v", err)
 	}
 	if n := f.count(t, `select count(*) from milestone_references where milestone_id = $1::uuid`, created.MilestoneIDs[0]); n != 1 {

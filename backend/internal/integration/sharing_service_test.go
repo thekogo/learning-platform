@@ -40,7 +40,7 @@ func TestForkOnWrite(t *testing.T) {
 	pubMilestoneID := shared.Milestones[0].ID
 
 	newTitle := "My rewrite"
-	written, err := f.svc.UpdateMilestone(f.ctx, sharee.ID, "", created.RoadmapID, pubMilestoneID, &newTitle, nil, nil, false)
+	written, err := f.svc.UpdateMilestone(f.ctx, sharee.ID, "", created.RoadmapID, pubMilestoneID, &newTitle, nil, nil, false, nil)
 	if err != nil {
 		t.Fatalf("editing a shared Roadmap: %v", err)
 	}
@@ -78,7 +78,7 @@ func TestForkOnWrite(t *testing.T) {
 
 	// A second edit, now using the Fork's own id, does not fork again.
 	again := "Second rewrite"
-	written2, err := f.svc.UpdateMilestone(f.ctx, sharee.ID, "", forkID, forkDetail.Milestones[0].ID, &again, nil, nil, false)
+	written2, err := f.svc.UpdateMilestone(f.ctx, sharee.ID, "", forkID, forkDetail.Milestones[0].ID, &again, nil, nil, false, nil)
 	if err != nil {
 		t.Fatalf("editing the fork: %v", err)
 	}

@@ -196,6 +196,7 @@ func TestToolsListAdvertisesTheContract(t *testing.T) {
 		"add_milestone", "update_milestone", "delete_milestone",
 		"reorder_milestones", "attach_quiz", "update_quiz",
 		"get_progress", "get_attempt_detail", "publish_roadmap",
+		"get_milestone", "get_milestones",
 	}
 	for _, name := range want {
 		desc, ok := byName[name]
