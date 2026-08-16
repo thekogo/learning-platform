@@ -14,6 +14,7 @@ import (
 const (
 	ToolGetMilestone  = "get_milestone"
 	ToolGetMilestones = "get_milestones"
+	ToolGetQuiz       = "get_quiz"
 )
 
 // AgentQuizChoiceView is one multiple_choice option as the authoring Agent
@@ -199,6 +200,28 @@ func (s *Service) agentProgressForPinned(ctx context.Context, access roadmapAcce
 	}
 	v := progressView(progress[milestoneID])
 	return &v, nil
+}
+
+// GetQuizForAgent reads a Milestone's Quiz with its answer key and revision
+// included — unlike GetQuiz (learning.go), which strips the key for the
+// Learner's browser. Works owned or pinned via sharing, reusing the same
+// milestoneAccessFor/quizForAccess resolution GetQuiz and GetAttemptDetail
+// already do. Revision is nil for a Published (pinned) Quiz, which has no
+// revision concept.
+func (s *Service) GetQuizForAgent(ctx context.Context, learnerID, roadmapID, milestoneID string) (AgentQuizView, error) {
+	ma, err := s.milestoneAccessFor(ctx, learnerID, roadmapID, milestoneID)
+	if err != nil {
+		return AgentQuizView{}, err
+	}
+	quiz, err := s.quizForAccess(ctx, ma.access, milestoneID)
+	if err != nil {
+		return AgentQuizView{}, notFound(err, fmt.Sprintf("Milestone %s has no Quiz.", milestoneID))
+	}
+	if !ma.access.owned {
+		return newAgentQuizView(quiz, nil), nil
+	}
+	revision := quiz.Revision
+	return newAgentQuizView(quiz, &revision), nil
 }
 
 // GetMilestonesForAgent is the bulk read backing get_milestones: the same

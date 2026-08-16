@@ -65,6 +65,36 @@ type milestoneDetailList struct {
 	Milestones []service.AgentMilestoneDetail `json:"milestones"`
 }
 
+type appendToMilestoneInput struct {
+	ClientRequestID  string `json:"client_request_id,omitempty" jsonschema:"An id you generate for this write. Retry with the same value after a timeout and the original response is returned instead of writing twice."`
+	RoadmapID        string `json:"roadmap_id" jsonschema:"Id of the Roadmap the Milestone belongs to."`
+	MilestoneID      string `json:"milestone_id" jsonschema:"Id of the Milestone to add to."`
+	Content          string `json:"content" jsonschema:"Markdown to insert."`
+	Position         string `json:"position" jsonschema:"One of \"end\", \"start\", or \"after_heading\"."`
+	AfterHeading     string `json:"after_heading,omitempty" jsonschema:"Required when position is \"after_heading\": the exact heading line to insert after, copied verbatim from get_milestone's body, leading # characters included. No match, or more than one, is rejected rather than guessed."`
+	ExpectedRevision *int   `json:"expected_revision,omitempty" jsonschema:"The Milestone's current revision, from get_milestone. If given and it no longer matches, the write is rejected as a conflict instead of silently overwriting a change you have not seen. Omit to overwrite unconditionally."`
+}
+
+type patchMilestoneSectionInput struct {
+	ClientRequestID  string `json:"client_request_id,omitempty" jsonschema:"An id you generate for this write. Retry with the same value after a timeout and the original response is returned instead of writing twice."`
+	RoadmapID        string `json:"roadmap_id" jsonschema:"Id of the Roadmap the Milestone belongs to."`
+	MilestoneID      string `json:"milestone_id" jsonschema:"Id of the Milestone to edit."`
+	Heading          string `json:"heading" jsonschema:"The exact heading line to act on, copied verbatim from get_milestone's body, leading # characters included. No match, or more than one, is rejected rather than guessed."`
+	NewContent       string `json:"new_content,omitempty" jsonschema:"New content for the section. Ignored, and may be omitted, when mode is \"delete\"."`
+	Mode             string `json:"mode" jsonschema:"One of \"replace\" (keep the heading, replace what is under it), \"append\" (keep the heading and its content, add this after it), or \"delete\" (remove the heading and its whole section)."`
+	ExpectedRevision *int   `json:"expected_revision,omitempty" jsonschema:"The Milestone's current revision, from get_milestone. If given and it no longer matches, the write is rejected as a conflict instead of silently overwriting a change you have not seen. Omit to overwrite unconditionally."`
+}
+
+type mergeMilestonesInput struct {
+	ClientRequestID    string   `json:"client_request_id,omitempty" jsonschema:"An id you generate for this write. Retry with the same value after a timeout and the original response is returned instead of writing twice."`
+	RoadmapID          string   `json:"roadmap_id" jsonschema:"Id of the Roadmap every Milestone below belongs to."`
+	TargetMilestoneID  string   `json:"target_milestone_id" jsonschema:"Id of the Milestone the others merge into. This is the id that survives."`
+	SourceMilestoneIDs []string `json:"source_milestone_ids" jsonschema:"Milestones to merge into target_milestone_id, in the order their content should appear. Must belong to the same Roadmap as target_milestone_id."`
+	MergeStrategy      string   `json:"merge_strategy" jsonschema:"\"append\" — target's body, then each source's body in the order given — or \"prepend\" — each source's body in the order given, then target's."`
+	QuizStrategy       string   `json:"quiz_strategy" jsonschema:"\"keep_target\" leaves target's Quiz untouched. \"combine\" unions target's questions with every source's, target's first. \"keep_none\" removes target's Quiz entirely."`
+	DeleteSources      bool     `json:"delete_sources,omitempty" jsonschema:"True to remove the source Milestones once merged. Their Attempt history survives (never erased); their progress does not — the same trade delete_milestone already makes."`
+}
+
 type deleteMilestoneInput struct {
 	ClientRequestID string `json:"client_request_id,omitempty" jsonschema:"An id you generate for this write. Retry with the same value after a timeout and the original response is returned instead of writing twice."`
 	RoadmapID       string `json:"roadmap_id" jsonschema:"Id of the Roadmap the Milestone belongs to."`
@@ -203,6 +233,47 @@ func (s *Server) addTools(srv *mcp.Server, learnerID string) {
 		Description: descReorderMilestones,
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in reorderMilestonesInput) (*mcp.CallToolResult, service.MilestonesReordered, error) {
 		out, err := s.svc.ReorderMilestones(ctx, learnerID, in.ClientRequestID, in.RoadmapID, in.MilestoneIDs)
+		return nil, out, toolError(err)
+	})
+
+	mcp.AddTool(srv, &mcp.Tool{
+		Name:        service.ToolAppendToMilestone,
+		Title:       "Add to a Milestone's body",
+		Description: descAppendToMilestone,
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in appendToMilestoneInput) (*mcp.CallToolResult, service.MilestoneWritten, error) {
+		out, err := s.svc.AppendToMilestone(ctx, learnerID, in.ClientRequestID, in.RoadmapID, in.MilestoneID,
+			in.Content, in.Position, in.AfterHeading, in.ExpectedRevision)
+		return nil, out, toolError(err)
+	})
+
+	mcp.AddTool(srv, &mcp.Tool{
+		Name:        service.ToolPatchMilestoneSection,
+		Title:       "Edit one section of a Milestone's body",
+		Description: descPatchMilestoneSection,
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in patchMilestoneSectionInput) (*mcp.CallToolResult, service.MilestoneWritten, error) {
+		out, err := s.svc.PatchMilestoneSection(ctx, learnerID, in.ClientRequestID, in.RoadmapID, in.MilestoneID,
+			in.Heading, in.NewContent, in.Mode, in.ExpectedRevision)
+		return nil, out, toolError(err)
+	})
+
+	mcp.AddTool(srv, &mcp.Tool{
+		Name:        service.ToolMergeMilestones,
+		Title:       "Merge Milestones",
+		Description: descMergeMilestones,
+		Annotations: &mcp.ToolAnnotations{DestructiveHint: boolPtr(true)},
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in mergeMilestonesInput) (*mcp.CallToolResult, service.MilestoneWritten, error) {
+		out, err := s.svc.MergeMilestones(ctx, learnerID, in.ClientRequestID, in.RoadmapID, in.TargetMilestoneID,
+			in.SourceMilestoneIDs, in.MergeStrategy, in.QuizStrategy, in.DeleteSources)
+		return nil, out, toolError(err)
+	})
+
+	mcp.AddTool(srv, &mcp.Tool{
+		Name:        service.ToolGetQuiz,
+		Title:       "Read a Quiz",
+		Description: descGetQuiz,
+		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in milestoneRef) (*mcp.CallToolResult, service.AgentQuizView, error) {
+		out, err := s.svc.GetQuizForAgent(ctx, learnerID, in.RoadmapID, in.MilestoneID)
 		return nil, out, toolError(err)
 	})
 

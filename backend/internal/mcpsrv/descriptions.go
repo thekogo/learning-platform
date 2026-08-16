@@ -214,6 +214,108 @@ call transparently creates a Fork and reorders the copy there instead — the
 response's roadmap_id becomes the Fork's, with forked: true, and every later
 call must use it, not the id you sent here.` + idempotencyNote
 
+const descAppendToMilestone = `Insert Markdown into a Milestone's body without resending the whole thing.
+position is "end" (append), "start" (prepend), or "after_heading" (insert
+right after the section named by after_heading).
+
+after_heading must match a heading line in the current body exactly,
+including its leading # characters, for example "## Common pitfalls" — copy
+it verbatim from get_milestone. No match, or more than one, is rejected
+rather than guessed at: this tool never inserts somewhere you did not ask
+for. A section runs to the next heading of any level, or to the end of the
+body.
+
+The result is checked against the 20 KB body limit the same way
+update_milestone's body is. The pre-write body is kept in a short history —
+see get_milestone_history and restore_milestone_version — so this is never a
+one-way door.
+
+expected_revision is optional; see update_milestone for what it checks and
+what a conflict means.
+
+If this Milestone's Roadmap is one this Learner reached by sharing rather
+than owns, this call transparently creates a Fork and edits the copy there
+instead — the response's roadmap_id and milestone_id become the Fork's, with
+forked: true, and every later call must use them, not the ids you sent
+here. A Fork's Milestones start at revision 1, so an expected_revision held
+from before the fork will be rejected too.` + idempotencyNote
+
+const descPatchMilestoneSection = `Rewrite one section of a Milestone's body, addressed by its heading, without
+resending the rest.
+
+heading must match a line in the current body exactly, including its leading
+# characters, for example "## Common pitfalls" — copy it verbatim from
+get_milestone. No match, or more than one, is rejected rather than guessed
+at. A section runs from its heading to the next heading of any level, or to
+the end of the body.
+
+mode: "replace" keeps the heading and swaps out everything under it for
+new_content; "append" keeps the heading and its existing content and adds
+new_content after it; "delete" removes the heading and its whole section.
+new_content is ignored, and may be omitted, when mode is "delete".
+
+The result is checked against the 20 KB body limit the same way
+update_milestone's body is, and the pre-write body is kept in a short
+history — see get_milestone_history and restore_milestone_version.
+
+expected_revision is optional; see update_milestone for what it checks and
+what a conflict means.
+
+If this Milestone's Roadmap is one this Learner reached by sharing rather
+than owns, this call transparently creates a Fork and edits the copy there
+instead — the response's roadmap_id and milestone_id become the Fork's, with
+forked: true, and every later call must use them, not the ids you sent
+here. A Fork's Milestones start at revision 1, so an expected_revision held
+from before the fork will be rejected too.` + idempotencyNote
+
+const descMergeMilestones = `Combine one or more source Milestones into target_milestone_id, which
+survives — use this instead of hand-copying content between Milestones and
+deleting the leftovers yourself.
+
+Every source must belong to the same Roadmap as the target, or the whole call
+is rejected before anything changes. merge_strategy controls body order:
+"append" puts the target's body first, then each source's body in the order
+you listed them; "prepend" puts the sources first, in that order, then the
+target's body. References from every Milestone involved are combined into
+the target's list, deduplicated by URL, so a source's citations are not
+silently dropped.
+
+quiz_strategy: "keep_target" leaves the target's Quiz exactly as it is;
+"combine" unions the target's questions with every source's that has one,
+target's first, into one Quiz on the target; "keep_none" removes the
+target's Quiz entirely, rather than leaving an empty one.
+
+delete_sources, if true, removes the source Milestones once the merge lands
+— their Attempt history survives (an Attempt is never erased), their
+progress does not, the same trade delete_milestone already makes. Remaining
+Milestones are renumbered so the suggested order stays contiguous.
+
+This tool has no expected_revision: it can touch several Milestone rows at
+once, not one, so there is no single revision to check against. The
+pre-merge state of the target is kept in a short history regardless — see
+get_milestone_history and restore_milestone_version.
+
+If the Roadmap is one this Learner reached by sharing rather than owns, this
+call transparently creates a Fork and merges within the copy there instead —
+the response's roadmap_id and milestone_id become the Fork's, with
+forked: true, and every later call must use them, not the ids you sent
+here.` + idempotencyNote
+
+const descGetQuiz = `Read one Milestone's Quiz in full, including the answer key —
+is_correct, accepted_answers, and explanation — unlike the Learner-facing
+quiz view, which strips all three before it ever reaches the website. You
+are the one who may need to fix a distractor or an ambiguous key, not the
+Learner taking the Quiz, so you get to see it.
+
+Also returns the Quiz's own revision — a separate counter from its
+Milestone's, so editing one can never conflict with a concurrent edit of the
+other. Works the same for a Roadmap you own and one you are only pinned to
+via sharing, though a pinned (Published) Quiz has no revision to check and
+answers back with revision: null.
+
+Call this before update_quiz_question, the same way get_milestone comes
+before append_to_milestone or patch_milestone_section.`
+
 const descAttachQuiz = `Give a Milestone its first Quiz. A Milestone owns at most one, so if it already
 has one this fails and you should call update_quiz instead.
 
@@ -230,6 +332,11 @@ every question has a fixed answer:
 
 Answer keys are never returned to the Learner before marking.
 
+Attaching resets nothing that exists yet — there is no prior Quiz on this
+Milestone — but note for later: replacing it wholesale with update_quiz resets
+its revision to 1 and gives it a new quiz_id. To change one question later
+without that reset, use update_quiz_question.
+
 If this Milestone's Roadmap is one this Learner reached by sharing rather than
 owns, this call transparently creates a Fork and attaches the Quiz to the copy
 there instead — the response's roadmap_id and milestone_id become the Fork's,
@@ -243,6 +350,11 @@ The old questions are removed, but Attempts already made against them survive
 in full: each stored answer keeps a copy of the prompt it was written against,
 so the history still reads correctly after a rewrite. Rewriting a Quiz because
 the Learner scored badly is expected and costs nothing.
+
+This replaces the Quiz row itself, which resets its revision to 1 and gives it
+a new quiz_id — any revision you read from get_quiz before this call no longer
+applies afterward. To change, add, or remove one question without that reset,
+use update_quiz_question instead.
 
 Same rules as attach_quiz: at least 3 questions; multiple_choice needs at least
 3 choices with exactly one correct; short_answer needs at least one accepted

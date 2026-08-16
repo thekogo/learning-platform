@@ -47,11 +47,13 @@ const (
 	RuleStatusValue                = "status_value"
 
 	// ADR-0005: partial-edit and merge tools.
-	RuleHeadingNotFound      = "heading_not_found"
-	RuleHeadingAmbiguous     = "heading_ambiguous"
-	RuleMergeSourceMismatch  = "merge_source_mismatch"
-	RuleMergeStrategyInvalid = "merge_strategy_invalid"
-	RuleBulkMilestoneLimit   = "bulk_milestone_limit"
+	RuleHeadingNotFound       = "heading_not_found"
+	RuleHeadingAmbiguous      = "heading_ambiguous"
+	RuleMergeSourceMismatch   = "merge_source_mismatch"
+	RuleMergeStrategyInvalid  = "merge_strategy_invalid"
+	RuleBulkMilestoneLimit    = "bulk_milestone_limit"
+	RuleAppendPositionInvalid = "append_position_invalid"
+	RulePatchModeInvalid      = "patch_mode_invalid"
 )
 
 // A Rejection is a validation failure. Message is written for an Agent to act
