@@ -60,8 +60,8 @@ insert into quiz_choices (question_id, ordinal, body, is_correct) values ($1::uu
 func (s *Store) QuizForMilestone(ctx context.Context, milestoneID string) (domain.Quiz, error) {
 	var quiz domain.Quiz
 	err := s.db.QueryRow(ctx,
-		`select id::text, milestone_id::text from quizzes where milestone_id = $1::uuid`, milestoneID).
-		Scan(&quiz.ID, &quiz.MilestoneID)
+		`select id::text, milestone_id::text, revision from quizzes where milestone_id = $1::uuid`, milestoneID).
+		Scan(&quiz.ID, &quiz.MilestoneID, &quiz.Revision)
 	if noRows(err) {
 		return domain.Quiz{}, ErrNotFound
 	}
@@ -130,4 +130,36 @@ func (s *Store) QuizExists(ctx context.Context, milestoneID string) (bool, error
 		return false, fmt.Errorf("checking for a quiz: %w", err)
 	}
 	return exists, nil
+}
+
+// BumpQuizRevision atomically checks expected against the Quiz's current
+// revision (skipped when expected is nil) and increments it by one —
+// update_quiz_question's counterpart of UpdateMilestoneFields, independent of
+// the owning Milestone's own revision (ADR-0005).
+func (s *Store) BumpQuizRevision(ctx context.Context, quizID string, expected *int) (newRevision int, mismatch bool, err error) {
+	const q = `
+update quizzes set revision = revision + 1
+ where id = $1::uuid and ($2::int is null or revision = $2)
+ returning revision`
+
+	err = s.db.QueryRow(ctx, q, quizID, expected).Scan(&newRevision)
+	if noRows(err) {
+		return 0, true, nil
+	}
+	if err != nil {
+		return 0, false, fmt.Errorf("updating quiz revision: %w", err)
+	}
+	return newRevision, false, nil
+}
+
+// DeleteQuiz removes a Milestone's Quiz entirely — merge_milestones'
+// quiz_strategy: keep_none reaches for this rather than ReplaceQuiz with an
+// empty question list, since an empty Quiz would itself violate
+// MinQuestionsPerQuiz. Attempts survive: quiz_attempts.quiz_id is `on delete
+// set null`, exactly as it already is for attach_quiz/update_quiz.
+func (s *Store) DeleteQuiz(ctx context.Context, milestoneID string) error {
+	if _, err := s.db.Exec(ctx, `delete from quizzes where milestone_id = $1::uuid`, milestoneID); err != nil {
+		return fmt.Errorf("deleting quiz: %w", err)
+	}
+	return nil
 }

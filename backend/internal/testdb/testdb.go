@@ -195,7 +195,7 @@ func Reset(t *testing.T, pool *pgxpool.Pool) {
 truncate table
   validation_rejections, agent_write_requests, quiz_attempt_answers, quiz_attempts,
   milestone_progress, enrollments, quiz_choices, quiz_questions, quizzes,
-  milestone_references, milestones, roadmaps, web_sessions, learners
+  milestone_history, milestone_references, milestones, roadmaps, web_sessions, learners
 restart identity cascade`
 	if _, err := pool.Exec(context.Background(), q); err != nil {
 		t.Fatalf("resetting the test database: %v", err)

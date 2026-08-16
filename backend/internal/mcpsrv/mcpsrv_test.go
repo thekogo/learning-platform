@@ -196,6 +196,9 @@ func TestToolsListAdvertisesTheContract(t *testing.T) {
 		"add_milestone", "update_milestone", "delete_milestone",
 		"reorder_milestones", "attach_quiz", "update_quiz",
 		"get_progress", "get_attempt_detail", "publish_roadmap",
+		"get_milestone", "get_milestones",
+		"append_to_milestone", "patch_milestone_section", "merge_milestones", "get_quiz",
+		"update_quiz_question", "search_content", "get_milestone_history", "restore_milestone_version",
 	}
 	for _, name := range want {
 		desc, ok := byName[name]
@@ -217,7 +220,11 @@ func TestToolsListAdvertisesTheContract(t *testing.T) {
 			t.Errorf("%s does not mention the Reference rule", name)
 		}
 	}
-	for _, name := range []string{"create_roadmap", "add_milestone", "attach_quiz", "update_quiz", "reorder_milestones"} {
+	for _, name := range []string{
+		"create_roadmap", "add_milestone", "attach_quiz", "update_quiz", "reorder_milestones",
+		"append_to_milestone", "patch_milestone_section", "merge_milestones",
+		"update_quiz_question", "restore_milestone_version",
+	} {
 		if !strings.Contains(byName[name], "client_request_id") {
 			t.Errorf("%s is a write tool and does not document client_request_id", name)
 		}

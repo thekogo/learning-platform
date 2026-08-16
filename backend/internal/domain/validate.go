@@ -45,6 +45,15 @@ const (
 	RuleMilestoneOrdinalSet        = "milestone_ordinal_set"
 	RuleConfidenceRange            = "confidence_range"
 	RuleStatusValue                = "status_value"
+
+	// ADR-0005: partial-edit and merge tools.
+	RuleHeadingNotFound       = "heading_not_found"
+	RuleHeadingAmbiguous      = "heading_ambiguous"
+	RuleMergeSourceMismatch   = "merge_source_mismatch"
+	RuleMergeStrategyInvalid  = "merge_strategy_invalid"
+	RuleBulkMilestoneLimit    = "bulk_milestone_limit"
+	RuleAppendPositionInvalid = "append_position_invalid"
+	RulePatchModeInvalid      = "patch_mode_invalid"
 )
 
 // A Rejection is a validation failure. Message is written for an Agent to act
@@ -199,6 +208,15 @@ func ValidateQuiz(where string, q QuizInput) *Rejection {
 		}
 	}
 	return nil
+}
+
+// ValidateQuestion checks one Quiz question in isolation — the single-question
+// counterpart of ValidateQuiz, for update_quiz_question, which edits one
+// question at a time and so has no whole-Quiz question-count floor to enforce
+// itself (that floor is checked separately, against the Quiz's stored count,
+// before a delete is allowed to proceed).
+func ValidateQuestion(where string, position int, q QuestionInput) *Rejection {
+	return validateQuestion(where, position, q)
 }
 
 func validateQuestion(where string, position int, q QuestionInput) *Rejection {

@@ -62,6 +62,12 @@ type MilestoneWritten struct {
 	// See RoadmapWritten.Forked — same meaning, same obligation on the caller.
 	Forked   bool `json:"forked,omitempty"`
 	Replayed bool `json:"replayed,omitempty"`
+	// Revision is the Milestone's revision after this write — 0 for writes
+	// that don't touch a single Milestone's content in a way ADR-0005 tracks
+	// (add_milestone, delete_milestone, reorder_milestones). Chain a
+	// following partial edit's expected_revision off this without a round
+	// trip back through get_milestone.
+	Revision int `json:"revision,omitempty"`
 }
 
 // MilestoneDeleted is what delete_milestone answers with.
@@ -90,6 +96,11 @@ type QuizWritten struct {
 	QuestionCount int    `json:"question_count"`
 	Forked        bool   `json:"forked,omitempty"`
 	Replayed      bool   `json:"replayed,omitempty"`
+	// Revision is the Quiz's revision after this write. attach_quiz and
+	// update_quiz always report 1 — replacing a Quiz wholesale resets its
+	// revision, see descUpdateQuiz. update_quiz_question reports the bumped
+	// counter, independent of the owning Milestone's own revision.
+	Revision int `json:"revision,omitempty"`
 }
 
 // PublishedVersionWritten is what publish_roadmap answers with.
@@ -276,7 +287,7 @@ func (s *Service) AddMilestone(ctx context.Context, learnerID, clientRequestID, 
 // Milestone of the *original*: it is matched by position, since the Fork's
 // Milestones are freshly minted rows with new ids copied from the same
 // Published snapshot the Agent was just reading.
-func (s *Service) UpdateMilestone(ctx context.Context, learnerID, clientRequestID, roadmapID, milestoneID string, title, body *string, references []domain.ReferenceInput, referencesGiven bool) (MilestoneWritten, error) {
+func (s *Service) UpdateMilestone(ctx context.Context, learnerID, clientRequestID, roadmapID, milestoneID string, title, body *string, references []domain.ReferenceInput, referencesGiven bool, expectedRevision *int) (MilestoneWritten, error) {
 	if title != nil && *title == "" {
 		return MilestoneWritten{}, s.reject(ctx, learnerID, ToolUpdateMilestone, &domain.Rejection{
 			Rule:    domain.RuleMilestoneTitleRequired,
@@ -317,28 +328,46 @@ func (s *Service) UpdateMilestone(ctx context.Context, learnerID, clientRequestI
 					return MilestoneWritten{}, notFound(err, milestoneMissing(milestoneID, roadmapID))
 				}
 			}
-			if err := tx.MilestoneBelongsTo(ctx, id, resolvedMilestoneID); err != nil {
+			// One read serves both the history snapshot (the state as it was
+			// just before this write) and, below, the parts of the response
+			// that did not change — a second GetMilestone after the write is
+			// not needed, and doubles as the membership check
+			// MilestoneBelongsTo used to do alone.
+			current, err := tx.GetMilestone(ctx, id, resolvedMilestoneID)
+			if err != nil {
 				return MilestoneWritten{}, notFound(err, milestoneMissing(milestoneID, roadmapID))
 			}
-			if err := tx.UpdateMilestoneFields(ctx, resolvedMilestoneID, title, body); err != nil {
-				return MilestoneWritten{}, notFound(err, milestoneMissing(milestoneID, roadmapID))
+			if err := tx.PushMilestoneHistory(ctx, resolvedMilestoneID, current.Title, current.Body, current.References); err != nil {
+				return MilestoneWritten{}, err
+			}
+			newRevision, mismatch, err := tx.UpdateMilestoneFields(ctx, resolvedMilestoneID, title, body, expectedRevision)
+			if err != nil {
+				return MilestoneWritten{}, err
+			}
+			if mismatch {
+				return MilestoneWritten{}, checkRevisionConflict("Milestone", resolvedMilestoneID, expectedRevision, current.Revision, forked)
 			}
 			if referencesGiven {
 				if err := tx.ReplaceReferences(ctx, resolvedMilestoneID, references); err != nil {
 					return MilestoneWritten{}, err
 				}
 			}
-			m, err := tx.GetMilestone(ctx, id, resolvedMilestoneID)
-			if err != nil {
-				return MilestoneWritten{}, err
-			}
 			count, err := tx.CountMilestones(ctx, id)
 			if err != nil {
 				return MilestoneWritten{}, err
 			}
+			finalTitle := current.Title
+			if title != nil {
+				finalTitle = *title
+			}
+			refCount := current.ReferenceCount
+			if referencesGiven {
+				refCount = len(references)
+			}
 			return MilestoneWritten{
-				RoadmapID: id, MilestoneID: m.ID, Ordinal: m.Ordinal, Title: m.Title,
-				ReferenceCount: m.ReferenceCount, HasQuiz: m.HasQuiz, MilestoneCount: count, Forked: forked,
+				RoadmapID: id, MilestoneID: resolvedMilestoneID, Ordinal: current.Ordinal, Title: finalTitle,
+				ReferenceCount: refCount, HasQuiz: current.HasQuiz, MilestoneCount: count, Forked: forked,
+				Revision: newRevision,
 			}, nil
 		})
 	if err != nil {
@@ -492,7 +521,7 @@ func (s *Service) writeQuiz(ctx context.Context, learnerID, clientRequestID, roa
 			}
 			return QuizWritten{
 				RoadmapID: id, MilestoneID: resolvedMilestoneID, QuizID: quizID,
-				QuestionCount: len(in.Questions), Forked: forked,
+				QuestionCount: len(in.Questions), Forked: forked, Revision: 1,
 			}, nil
 		})
 	if err != nil {
