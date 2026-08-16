@@ -95,6 +95,45 @@ type mergeMilestonesInput struct {
 	DeleteSources      bool     `json:"delete_sources,omitempty" jsonschema:"True to remove the source Milestones once merged. Their Attempt history survives (never erased); their progress does not — the same trade delete_milestone already makes."`
 }
 
+type updateQuizQuestionInput struct {
+	ClientRequestID      string                `json:"client_request_id,omitempty" jsonschema:"An id you generate for this write. Retry with the same value after a timeout and the original response is returned instead of writing twice."`
+	RoadmapID            string                `json:"roadmap_id" jsonschema:"Id of the Roadmap the Milestone belongs to."`
+	MilestoneID          string                `json:"milestone_id" jsonschema:"Id of the Milestone whose Quiz you are changing."`
+	QuestionID           *string               `json:"question_id,omitempty" jsonschema:"Id of an existing question, from get_quiz. Omit to add a new question."`
+	Question             *domain.QuestionInput `json:"question,omitempty" jsonschema:"The question's content, to add or to replace question_id's. Omit only when delete is true."`
+	Delete               bool                  `json:"delete,omitempty" jsonschema:"True to remove question_id. Requires question_id; question must be omitted. Refused if it would drop the Quiz below 3 questions."`
+	ExpectedQuizRevision *int                  `json:"expected_quiz_revision,omitempty" jsonschema:"The Quiz's current revision, from get_quiz — independent of the Milestone's own revision, which get_milestone returns. If given and it no longer matches, the write is rejected as a conflict."`
+}
+
+type searchContentInput struct {
+	Query     string  `json:"query" jsonschema:"Text to search for in Milestone titles and bodies. Plain substring matching, not ranked."`
+	RoadmapID *string `json:"roadmap_id,omitempty" jsonschema:"Limit the search to one Roadmap. Omit to search every Roadmap you can read — owned and pinned, never another Learner's."`
+}
+
+// searchHitList is what search_content answers with.
+type searchHitList struct {
+	Hits []service.SearchHit `json:"hits"`
+}
+
+type milestoneHistoryInput struct {
+	RoadmapID   string `json:"roadmap_id" jsonschema:"Id of the Roadmap the Milestone belongs to."`
+	MilestoneID string `json:"milestone_id" jsonschema:"Id of the Milestone whose history you want."`
+	Limit       int    `json:"limit,omitempty" jsonschema:"How many snapshots to return, newest first. Defaults to, and is capped at, 10 — the ring buffer never holds more."`
+}
+
+// milestoneHistoryList is what get_milestone_history answers with.
+type milestoneHistoryList struct {
+	History []service.MilestoneHistorySnapshot `json:"history"`
+}
+
+type restoreMilestoneVersionInput struct {
+	ClientRequestID  string `json:"client_request_id,omitempty" jsonschema:"An id you generate for this write. Retry with the same value after a timeout and the original response is returned instead of writing twice."`
+	RoadmapID        string `json:"roadmap_id" jsonschema:"Id of the Roadmap the Milestone belongs to."`
+	MilestoneID      string `json:"milestone_id" jsonschema:"Id of the Milestone to restore."`
+	HistoryID        string `json:"history_id" jsonschema:"Id of the snapshot to restore, from get_milestone_history."`
+	ExpectedRevision *int   `json:"expected_revision,omitempty" jsonschema:"The Milestone's current revision, from get_milestone. If given and it no longer matches, the write is rejected as a conflict instead of silently overwriting a change you have not seen."`
+}
+
 type deleteMilestoneInput struct {
 	ClientRequestID string `json:"client_request_id,omitempty" jsonschema:"An id you generate for this write. Retry with the same value after a timeout and the original response is returned instead of writing twice."`
 	RoadmapID       string `json:"roadmap_id" jsonschema:"Id of the Roadmap the Milestone belongs to."`
@@ -296,6 +335,16 @@ func (s *Server) addTools(srv *mcp.Server, learnerID string) {
 	})
 
 	mcp.AddTool(srv, &mcp.Tool{
+		Name:        service.ToolUpdateQuizQuestion,
+		Title:       "Add, replace, or delete one Quiz question",
+		Description: descUpdateQuizQuestion,
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in updateQuizQuestionInput) (*mcp.CallToolResult, service.QuizWritten, error) {
+		out, err := s.svc.UpdateQuizQuestion(ctx, learnerID, in.ClientRequestID, in.RoadmapID, in.MilestoneID,
+			in.QuestionID, in.Question, in.Delete, in.ExpectedQuizRevision)
+		return nil, out, toolError(err)
+	})
+
+	mcp.AddTool(srv, &mcp.Tool{
 		Name:        service.ToolPublishRoadmap,
 		Title:       "Publish a Roadmap",
 		Description: descPublishRoadmap,
@@ -321,6 +370,48 @@ func (s *Server) addTools(srv *mcp.Server, learnerID string) {
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in attemptDetailInput) (*mcp.CallToolResult, service.AttemptDetail, error) {
 		out, err := s.svc.GetAttemptDetail(ctx, learnerID, in.RoadmapID, in.MilestoneID, in.Limit)
+		return nil, out, toolError(err)
+	})
+
+	mcp.AddTool(srv, &mcp.Tool{
+		Name:        service.ToolSearchContent,
+		Title:       "Search Milestone content",
+		Description: descSearchContent,
+		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in searchContentInput) (*mcp.CallToolResult, searchHitList, error) {
+		hits, err := s.svc.SearchContent(ctx, learnerID, in.RoadmapID, in.Query)
+		if err != nil {
+			return nil, searchHitList{}, toolError(err)
+		}
+		if hits == nil {
+			hits = []service.SearchHit{}
+		}
+		return nil, searchHitList{Hits: hits}, nil
+	})
+
+	mcp.AddTool(srv, &mcp.Tool{
+		Name:        service.ToolGetMilestoneHistory,
+		Title:       "Read a Milestone's history",
+		Description: descGetMilestoneHistory,
+		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in milestoneHistoryInput) (*mcp.CallToolResult, milestoneHistoryList, error) {
+		history, err := s.svc.GetMilestoneHistory(ctx, learnerID, in.RoadmapID, in.MilestoneID, in.Limit)
+		if err != nil {
+			return nil, milestoneHistoryList{}, toolError(err)
+		}
+		if history == nil {
+			history = []service.MilestoneHistorySnapshot{}
+		}
+		return nil, milestoneHistoryList{History: history}, nil
+	})
+
+	mcp.AddTool(srv, &mcp.Tool{
+		Name:        service.ToolRestoreMilestoneVersion,
+		Title:       "Restore a Milestone to a past version",
+		Description: descRestoreMilestoneVersion,
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in restoreMilestoneVersionInput) (*mcp.CallToolResult, service.MilestoneWritten, error) {
+		out, err := s.svc.RestoreMilestoneVersion(ctx, learnerID, in.ClientRequestID, in.RoadmapID, in.MilestoneID,
+			in.HistoryID, in.ExpectedRevision)
 		return nil, out, toolError(err)
 	})
 }

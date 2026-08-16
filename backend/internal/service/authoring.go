@@ -96,6 +96,11 @@ type QuizWritten struct {
 	QuestionCount int    `json:"question_count"`
 	Forked        bool   `json:"forked,omitempty"`
 	Replayed      bool   `json:"replayed,omitempty"`
+	// Revision is the Quiz's revision after this write. attach_quiz and
+	// update_quiz always report 1 — replacing a Quiz wholesale resets its
+	// revision, see descUpdateQuiz. update_quiz_question reports the bumped
+	// counter, independent of the owning Milestone's own revision.
+	Revision int `json:"revision,omitempty"`
 }
 
 // PublishedVersionWritten is what publish_roadmap answers with.
@@ -516,7 +521,7 @@ func (s *Service) writeQuiz(ctx context.Context, learnerID, clientRequestID, roa
 			}
 			return QuizWritten{
 				RoadmapID: id, MilestoneID: resolvedMilestoneID, QuizID: quizID,
-				QuestionCount: len(in.Questions), Forked: forked,
+				QuestionCount: len(in.Questions), Forked: forked, Revision: 1,
 			}, nil
 		})
 	if err != nil {

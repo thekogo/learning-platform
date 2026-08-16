@@ -49,6 +49,13 @@ back, and its revision is what update_milestone's optional expected_revision
 checks against. Without it you are editing blind, which is how a careful
 partial change turns into an accidental full overwrite.
 
+Looking for something specific rather than orienting broadly? search_content
+finds it by text across every Roadmap you can read, without a round trip
+through list_roadmaps and get_milestone for each candidate. And if a write
+ever turns out to be a mistake, get_milestone_history and
+restore_milestone_version are the way back — every overwriting edit to a
+Milestone is kept a few versions deep, not just the current one.
+
 Two rules worth knowing before your first write:
 
   * Every Milestone must cite at least one Reference. This is the platform's
@@ -365,6 +372,71 @@ owns, this call transparently creates a Fork and replaces the Quiz on the copy
 there instead — the response's roadmap_id and milestone_id become the Fork's,
 with forked: true, and every later call must use them, not the ids you sent
 here.` + idempotencyNote
+
+const descUpdateQuizQuestion = `Add, replace, or delete one question of a Milestone's Quiz, instead of
+replacing the whole thing with update_quiz.
+
+question_id omitted with question given adds a new question at the end.
+question_id given with question given replaces that question's content in
+place — same position in the Quiz, new prompt, type, choices or accepted
+answers, explanation. question_id given with delete: true removes it;
+question must be omitted, and the delete is refused if it would drop the
+Quiz below 3 questions — add or replace the one you mean to change instead
+of deleting it first.
+
+Each question follows the same rules as attach_quiz: multiple_choice needs
+at least 3 choices with exactly one correct; short_answer needs at least one
+accepted answer, matched trimmed and case-insensitively.
+
+expected_quiz_revision is optional, and — this is the detail worth reading
+twice — it is independent of the Milestone's own revision, which
+get_milestone returns. Get expected_quiz_revision from get_quiz, not
+get_milestone; the two counters track different things and confusing them is
+the mistake this note exists to prevent. If given and it no longer matches,
+the write is rejected as a conflict.
+
+If this Milestone's Roadmap is one this Learner reached by sharing rather
+than owns, this call transparently creates a Fork and edits the copy there
+instead — the response's roadmap_id and milestone_id become the Fork's, with
+forked: true. Forking also copies the Quiz fresh with new question ids, so a
+question_id named against the original cannot be resolved on the Fork —
+call get_quiz again first and use its ids.` + idempotencyNote
+
+const descSearchContent = `Search Milestone titles and bodies for text, across every Roadmap you can
+read — owned and pinned, via sharing — or just one if you give roadmap_id.
+Useful to check whether something is already covered somewhere before
+writing it again in a new Milestone.
+
+Matching is a plain substring search, not ranked by relevance — expect every
+hit that contains the text, in Roadmap and Milestone order, not the "best"
+ones first. Each hit carries a short snippet around the match, not the whole
+body; follow up with get_milestone for the rest. Never searches another
+Learner's Roadmaps.`
+
+const descGetMilestoneHistory = `Read a Milestone's past versions, newest first, up to 10 — the most that are
+ever kept. Each entry is a full snapshot of title, body and References as
+they read just before some write overwrote them, with the id you pass to
+restore_milestone_version.
+
+For a Roadmap you are only pinned to via sharing, this always answers with
+an empty list, not an error — Published content is a frozen snapshot with no
+history of its own to read. An empty list there does not mean the Milestone
+was never edited; it means there is nothing this call can show you.`
+
+const descRestoreMilestoneVersion = `Overwrite a Milestone's title, body and References with one of its own past
+versions, from get_milestone_history. This is never a one-way door: the
+current content is itself snapshotted first, so restoring a restore works
+the same way restoring anything else does.
+
+expected_revision is optional; see update_milestone for what it checks and
+what a conflict means.
+
+If this Milestone's Roadmap is one this Learner reached by sharing rather
+than owns, this call transparently creates a Fork and restores within the
+copy there instead — the response's roadmap_id and milestone_id become the
+Fork's, with forked: true. A Fork starts with no history of its own, only
+the original does, so history_id from before the fork will not resolve —
+the error says so.` + idempotencyNote
 
 const descPublishRoadmap = `Freeze a Roadmap you own into a new Published Version — a permanent snapshot
 of its current title, goal, Milestones, References and Quizzes — so the
