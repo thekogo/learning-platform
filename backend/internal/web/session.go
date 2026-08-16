@@ -45,26 +45,32 @@ func caller(c *gin.Context) identity.Caller {
 
 func (a *API) setSessionCookie(c *gin.Context, token string) {
 	http.SetCookie(c.Writer, &http.Cookie{
-		Name:     a.cookie.Name,
-		Value:    token,
-		Path:     "/",
-		Domain:   a.cookie.Domain,
-		MaxAge:   int(a.cookie.MaxAge.Seconds()),
-		HttpOnly: true,
-		Secure:   a.cookie.Secure,
-		SameSite: a.cookie.SameSite,
+		Name:        a.cookie.Name,
+		Value:       token,
+		Path:        "/",
+		Domain:      a.cookie.Domain,
+		MaxAge:      int(a.cookie.MaxAge.Seconds()),
+		HttpOnly:    true,
+		Secure:      a.cookie.Secure,
+		SameSite:    a.cookie.SameSite,
+		Partitioned: a.cookie.Partitioned,
 	})
 }
 
 func (a *API) clearSessionCookie(c *gin.Context) {
 	http.SetCookie(c.Writer, &http.Cookie{
-		Name:     a.cookie.Name,
-		Value:    "",
-		Path:     "/",
-		Domain:   a.cookie.Domain,
-		MaxAge:   -1,
-		HttpOnly: true,
-		Secure:   a.cookie.Secure,
-		SameSite: a.cookie.SameSite,
+		// Every attribute that identifies the cookie has to match the one that set
+		// it, `Partitioned` included: a clear written into the unpartitioned jar
+		// leaves the partitioned session cookie sitting there, and signing out
+		// would not sign anyone out.
+		Name:        a.cookie.Name,
+		Value:       "",
+		Path:        "/",
+		Domain:      a.cookie.Domain,
+		MaxAge:      -1,
+		HttpOnly:    true,
+		Secure:      a.cookie.Secure,
+		SameSite:    a.cookie.SameSite,
+		Partitioned: a.cookie.Partitioned,
 	})
 }

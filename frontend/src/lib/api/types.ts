@@ -203,6 +203,14 @@ export interface RoadmapSummary {
   id: Uuid;
   title: string;
   goal: string;
+  /**
+   * False when this Learner reached the Roadmap by sharing rather than
+   * authoring it themselves — their Enrollment is pinned to a Published
+   * Version, not the live Draft. `GET /api/roadmaps` lists both.
+   */
+  owned: boolean;
+  /** Set when this Roadmap began as a Fork of someone else's. */
+  forked_from_roadmap_id: Uuid | null;
   created_at: Timestamp;
   updated_at: Timestamp;
   milestone_count: number;
@@ -236,13 +244,43 @@ export interface Enrollment {
   last_reset_at: Timestamp | null;
 }
 
-/** `GET /api/roadmaps/{id}`. */
+/** `GET /api/roadmaps/{id}`. Owner only — see `SharedRoadmapDetail` for the
+ * non-owner read path. */
 export interface RoadmapDetail {
   id: Uuid;
   title: string;
   goal: string;
+  owned: boolean;
+  forked_from_roadmap_id: Uuid | null;
   created_at: Timestamp;
   updated_at: Timestamp;
+  enrollment: Enrollment | null;
+  milestones: MilestoneListItem[];
+}
+
+/* ------------------------------------------------------------- sharing */
+
+/** `POST /api/roadmaps/{id}/publish` — a frozen snapshot of the Draft. */
+export interface PublishedVersion {
+  id: Uuid;
+  roadmap_id: Uuid;
+  title: string;
+  goal: string;
+  published_at: Timestamp;
+}
+
+/**
+ * `GET /api/roadmaps/{id}/shared` — the Roadmap's latest Published Version,
+ * viewable by its owner (previewing) or by anyone else (pinned, or about to
+ * enroll). `milestones[].id` are opaque — study them through the exact same
+ * milestone/progress/quiz/attempt routes an owned Roadmap uses.
+ */
+export interface SharedRoadmapDetail {
+  id: Uuid;
+  title: string;
+  goal: string;
+  published_at: Timestamp;
+  owned: boolean;
   enrollment: Enrollment | null;
   milestones: MilestoneListItem[];
 }

@@ -8,14 +8,19 @@ import (
 	"github.com/thekogo/learning-platform/backend/internal/domain"
 )
 
-// A RoadmapSummary is one Roadmap plus the owner's progress through it.
+// A RoadmapSummary is one Roadmap plus the Learner's progress through it.
 //
 // AverageConfidence is nil until the Learner has rated something: Confidence
-// is self-reported and the platform never infers a value for it.
+// is self-reported and the platform never infers a value for it. Owned is
+// false for a Roadmap the Learner reached by sharing rather than authored
+// themselves — their Enrollment is pinned to a Published Version, not the
+// live Draft.
 type RoadmapSummary struct {
 	ID                string
 	Title             string
 	Goal              string
+	Owned             bool
+	ForkedFrom        *string
 	CreatedAt         time.Time
 	UpdatedAt         time.Time
 	MilestoneCount    int
@@ -26,35 +31,55 @@ type RoadmapSummary struct {
 	LastActivityAt    *time.Time
 }
 
-// ListRoadmaps returns the Learner's Roadmaps, most recently touched first.
-// Soft-deleted Roadmaps are hidden from their owner but not erased: an
-// Enrollment outlives deletion.
+// ListRoadmaps returns the Learner's Roadmaps, most recently touched first:
+// both the ones they own and the ones they are pinned to via sharing.
+// Soft-deleted owned Roadmaps are hidden from their owner but not erased: an
+// Enrollment outlives deletion, whether that Enrollment is the owner's own or
+// a pinned Learner's.
 func (s *Store) ListRoadmaps(ctx context.Context, learnerID string) ([]RoadmapSummary, error) {
 	const q = `
-select r.id::text, r.title, r.goal, r.created_at, r.updated_at,
-       (select count(*) from milestones m where m.roadmap_id = r.id),
-       (select count(*) from milestone_progress mp
-          join enrollments e on e.id = mp.enrollment_id
-         where e.roadmap_id = r.id and e.learner_id = $1::uuid and mp.status = 'done'),
-       (select count(*) from milestone_progress mp
-          join enrollments e on e.id = mp.enrollment_id
-         where e.roadmap_id = r.id and e.learner_id = $1::uuid and mp.status = 'in_progress'),
-       (select avg(mp.confidence)::float8 from milestone_progress mp
-          join enrollments e on e.id = mp.enrollment_id
-         where e.roadmap_id = r.id and e.learner_id = $1::uuid and mp.confidence is not null),
-       (select count(*) from quiz_attempts a
-          join enrollments e on e.id = a.enrollment_id
-         where e.roadmap_id = r.id and e.learner_id = $1::uuid),
-       greatest(
-         (select max(mp.updated_at) from milestone_progress mp
-            join enrollments e on e.id = mp.enrollment_id
-           where e.roadmap_id = r.id and e.learner_id = $1::uuid),
-         (select max(a.submitted_at) from quiz_attempts a
-            join enrollments e on e.id = a.enrollment_id
-           where e.roadmap_id = r.id and e.learner_id = $1::uuid))
-  from roadmaps r
- where r.owner_id = $1::uuid and r.deleted_at is null
- order by r.updated_at desc`
+with owned as (
+  select r.id, r.title, r.goal, true as owned, r.forked_from, r.created_at, r.updated_at,
+         (select count(*) from milestones m where m.roadmap_id = r.id) as milestone_count,
+         (select count(*) from milestone_progress mp join enrollments e on e.id = mp.enrollment_id
+            where e.roadmap_id = r.id and e.learner_id = $1::uuid and mp.status = 'done') as completed_count,
+         (select count(*) from milestone_progress mp join enrollments e on e.id = mp.enrollment_id
+            where e.roadmap_id = r.id and e.learner_id = $1::uuid and mp.status = 'in_progress') as in_progress_count,
+         (select avg(mp.confidence)::float8 from milestone_progress mp join enrollments e on e.id = mp.enrollment_id
+            where e.roadmap_id = r.id and e.learner_id = $1::uuid and mp.confidence is not null) as average_confidence,
+         (select count(*) from quiz_attempts a join enrollments e on e.id = a.enrollment_id
+            where e.roadmap_id = r.id and e.learner_id = $1::uuid) as attempt_count,
+         greatest(
+           (select max(mp.updated_at) from milestone_progress mp join enrollments e on e.id = mp.enrollment_id
+              where e.roadmap_id = r.id and e.learner_id = $1::uuid),
+           (select max(a.submitted_at) from quiz_attempts a join enrollments e on e.id = a.enrollment_id
+              where e.roadmap_id = r.id and e.learner_id = $1::uuid)) as last_activity_at
+    from roadmaps r
+   where r.owner_id = $1::uuid and r.deleted_at is null
+),
+pinned as (
+  select r.id, pv.title, pv.goal, false as owned, r.forked_from, r.created_at, pv.published_at as updated_at,
+         (select count(*) from published_milestones pm where pm.published_version_id = pv.id) as milestone_count,
+         (select count(*) from milestone_progress mp
+            where mp.enrollment_id = e.id and mp.status = 'done') as completed_count,
+         (select count(*) from milestone_progress mp
+            where mp.enrollment_id = e.id and mp.status = 'in_progress') as in_progress_count,
+         (select avg(mp.confidence)::float8 from milestone_progress mp
+            where mp.enrollment_id = e.id and mp.confidence is not null) as average_confidence,
+         (select count(*) from quiz_attempts a where a.enrollment_id = e.id) as attempt_count,
+         greatest(
+           (select max(mp.updated_at) from milestone_progress mp where mp.enrollment_id = e.id),
+           (select max(a.submitted_at) from quiz_attempts a where a.enrollment_id = e.id)) as last_activity_at
+    from enrollments e
+    join roadmaps r on r.id = e.roadmap_id
+    join published_versions pv on pv.id = e.published_version_id
+   where e.learner_id = $1::uuid and e.published_version_id is not null
+)
+select id::text, title, goal, owned, forked_from::text, created_at, updated_at,
+       milestone_count, completed_count, in_progress_count, average_confidence,
+       attempt_count, last_activity_at
+  from (select * from owned union all select * from pinned) combined
+ order by coalesce(last_activity_at, updated_at) desc`
 
 	rows, err := s.db.Query(ctx, q, learnerID)
 	if err != nil {
@@ -65,7 +90,7 @@ select r.id::text, r.title, r.goal, r.created_at, r.updated_at,
 	var out []RoadmapSummary
 	for rows.Next() {
 		var r RoadmapSummary
-		if err := rows.Scan(&r.ID, &r.Title, &r.Goal, &r.CreatedAt, &r.UpdatedAt,
+		if err := rows.Scan(&r.ID, &r.Title, &r.Goal, &r.Owned, &r.ForkedFrom, &r.CreatedAt, &r.UpdatedAt,
 			&r.MilestoneCount, &r.CompletedCount, &r.InProgressCount,
 			&r.AverageConfidence, &r.AttemptCount, &r.LastActivityAt); err != nil {
 			return nil, fmt.Errorf("scanning roadmap: %w", err)
@@ -75,18 +100,20 @@ select r.id::text, r.title, r.goal, r.created_at, r.updated_at,
 	return out, rows.Err()
 }
 
+const roadmapColumns = `id::text, owner_id::text, title, goal, forked_from::text, deleted_at, created_at, updated_at`
+
 // RoadmapOwnedBy reads one Roadmap belonging to the Learner. A Roadmap that
 // does not exist and one that belongs to someone else are the same error, so
 // ids cannot be probed.
 func (s *Store) RoadmapOwnedBy(ctx context.Context, learnerID, roadmapID string) (domain.Roadmap, error) {
 	const q = `
-select id::text, owner_id::text, title, goal, deleted_at, created_at, updated_at
+select ` + roadmapColumns + `
   from roadmaps
  where id = $1::uuid and owner_id = $2::uuid and deleted_at is null`
 
 	var r domain.Roadmap
 	err := s.db.QueryRow(ctx, q, roadmapID, learnerID).Scan(
-		&r.ID, &r.OwnerID, &r.Title, &r.Goal, &r.DeletedAt, &r.CreatedAt, &r.UpdatedAt)
+		&r.ID, &r.OwnerID, &r.Title, &r.Goal, &r.ForkedFrom, &r.DeletedAt, &r.CreatedAt, &r.UpdatedAt)
 	if noRows(err) {
 		return domain.Roadmap{}, ErrNotFound
 	}
@@ -100,14 +127,14 @@ select id::text, owner_id::text, title, goal, deleted_at, created_at, updated_at
 // writes cannot both pass the Milestone-count check.
 func (s *Store) LockRoadmap(ctx context.Context, learnerID, roadmapID string) (domain.Roadmap, error) {
 	const q = `
-select id::text, owner_id::text, title, goal, deleted_at, created_at, updated_at
+select ` + roadmapColumns + `
   from roadmaps
  where id = $1::uuid and owner_id = $2::uuid and deleted_at is null
    for update`
 
 	var r domain.Roadmap
 	err := s.db.QueryRow(ctx, q, roadmapID, learnerID).Scan(
-		&r.ID, &r.OwnerID, &r.Title, &r.Goal, &r.DeletedAt, &r.CreatedAt, &r.UpdatedAt)
+		&r.ID, &r.OwnerID, &r.Title, &r.Goal, &r.ForkedFrom, &r.DeletedAt, &r.CreatedAt, &r.UpdatedAt)
 	if noRows(err) {
 		return domain.Roadmap{}, ErrNotFound
 	}

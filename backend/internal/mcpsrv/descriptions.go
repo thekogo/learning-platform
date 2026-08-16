@@ -28,10 +28,20 @@ Shape of the data:
   Confidence the Learner's own 1-5 rating of a Milestone. Self-reported; never
              infer it and never write it.
 
+Sharing: a Roadmap you author is a Draft until you call publish_roadmap, which
+freezes it into a Published Version the Learner can hand to someone else by
+link. A Roadmap list_roadmaps shows you that this Learner does not own is one
+they reached that way — read it and track progress on it exactly like your
+own. The moment you try to *edit* one of those, the platform automatically
+creates a Fork — a private copy this Learner now owns — and applies your edit
+there instead. The response's roadmap_id changes to the Fork's when this
+happens (forked: true); use that id, not the one you sent, from then on.
+
 A normal session: call list_roadmaps to orient, get_progress on whatever the
 Learner is working through, get_attempt_detail only where marks or Confidence
 are low, and then revise with update_milestone or update_quiz. Author a new
-Roadmap with create_roadmap only when the Learner wants a new goal.
+Roadmap with create_roadmap only when the Learner wants a new goal. Call
+publish_roadmap once a Roadmap you own is ready for the Learner to share.
 
 Two rules worth knowing before your first write:
 
@@ -90,7 +100,12 @@ deduplicated: true, rather than creating a second one.` + idempotencyNote
 
 const descUpdateRoadmap = `Change a Roadmap's title or goal. Both are optional; omit one to leave it as it
 is. To change Milestones use add_milestone, update_milestone, delete_milestone
-or reorder_milestones.` + idempotencyNote
+or reorder_milestones.
+
+If this Roadmap is one this Learner reached by sharing rather than owns, this
+call transparently creates a Fork and edits that instead — the response's
+roadmap_id becomes the Fork's, with forked: true, and every later call must use
+it, not the id you sent here.` + idempotencyNote
 
 const descAddMilestone = `Add one Milestone to an existing Roadmap. Use this rather than recreating the
 Roadmap: the Learner's progress and Attempts are attached to the Milestones
@@ -104,7 +119,12 @@ Milestones after it shift down.
 
 If a Milestone with the same title was added to this Roadmap moments ago, the
 call is treated as a retry and the existing Milestone is returned with
-deduplicated: true.` + idempotencyNote
+deduplicated: true.
+
+If this Roadmap is one this Learner reached by sharing rather than owns, this
+call transparently creates a Fork and adds the Milestone there instead — the
+response's roadmap_id becomes the Fork's, with forked: true, and every later
+call must use it, not the id you sent here.` + idempotencyNote
 
 const descUpdateMilestone = `Revise one Milestone. Every field is optional — send only what changes, so
 fixing a title does not cost 20 KB of resent body.
@@ -116,7 +136,13 @@ reported low Confidence, and leave the rest alone.
 If you send references, they replace the Milestone's whole list of References,
 and the new list must still cite at least one — the rule holds on every write,
 not only on create. Omit references entirely to keep the existing ones.
-Progress, Confidence and Attempts survive an update untouched.` + idempotencyNote
+Progress, Confidence and Attempts survive an update untouched.
+
+If this Milestone's Roadmap is one this Learner reached by sharing rather than
+owns, this call transparently creates a Fork and edits the copy there instead
+— the response's roadmap_id and milestone_id become the Fork's, with
+forked: true, and every later call must use them, not the ids you sent
+here.` + idempotencyNote
 
 const descDeleteMilestone = `Remove one Milestone from a Roadmap. The remaining Milestones are renumbered so
 the suggested order stays contiguous.
@@ -128,13 +154,24 @@ the website rather than you emptying it.
 
 Past Attempts at this Milestone's Quiz are kept — a deleted Milestone does not
 erase the record of what the Learner got wrong. The Learner's progress on it
-does go, because it described something that no longer exists.` + idempotencyNote
+does go, because it described something that no longer exists.
+
+If this Milestone's Roadmap is one this Learner reached by sharing rather than
+owns, this call transparently creates a Fork and deletes the copy there
+instead — the original this Learner is pinned to is untouched, the response's
+roadmap_id becomes the Fork's with forked: true, and every later call must use
+it, not the id you sent here.` + idempotencyNote
 
 const descReorderMilestones = `Set a new suggested order for a Roadmap's Milestones, in one transaction.
 
 milestone_ids must list exactly the Milestones of the Roadmap, once each, in
 the order you want. A partial list is rejected. The order is a suggestion; the
-Learner is never gated on it.` + idempotencyNote
+Learner is never gated on it.
+
+If this Roadmap is one this Learner reached by sharing rather than owns, this
+call transparently creates a Fork and reorders the copy there instead — the
+response's roadmap_id becomes the Fork's, with forked: true, and every later
+call must use it, not the id you sent here.` + idempotencyNote
 
 const descAttachQuiz = `Give a Milestone its first Quiz. A Milestone owns at most one, so if it already
 has one this fails and you should call update_quiz instead.
@@ -150,7 +187,13 @@ every question has a fixed answer:
   * explanation is optional and is shown to the Learner only after they submit.
     Write it: it is the whole feedback loop for a wrong answer.
 
-Answer keys are never returned to the Learner before marking.` + idempotencyNote
+Answer keys are never returned to the Learner before marking.
+
+If this Milestone's Roadmap is one this Learner reached by sharing rather than
+owns, this call transparently creates a Fork and attaches the Quiz to the copy
+there instead — the response's roadmap_id and milestone_id become the Fork's,
+with forked: true, and every later call must use them, not the ids you sent
+here.` + idempotencyNote
 
 const descUpdateQuiz = `Replace a Milestone's Quiz wholesale. The Milestone must already have one;
 use attach_quiz if it does not.
@@ -162,7 +205,24 @@ the Learner scored badly is expected and costs nothing.
 
 Same rules as attach_quiz: at least 3 questions; multiple_choice needs at least
 3 choices with exactly one correct; short_answer needs at least one accepted
-answer, matched trimmed and case-insensitively.` + idempotencyNote
+answer, matched trimmed and case-insensitively.
+
+If this Milestone's Roadmap is one this Learner reached by sharing rather than
+owns, this call transparently creates a Fork and replaces the Quiz on the copy
+there instead — the response's roadmap_id and milestone_id become the Fork's,
+with forked: true, and every later call must use them, not the ids you sent
+here.` + idempotencyNote
+
+const descPublishRoadmap = `Freeze a Roadmap you own into a new Published Version — a permanent snapshot
+of its current title, goal, Milestones, References and Quizzes — so the
+Learner can share it with someone else by link. Owner only: you cannot publish
+a Roadmap this Learner reached through sharing rather than authored.
+
+Publishing never changes the Draft, and never removes an earlier Published
+Version — anyone already pinned to one keeps reading exactly what they were
+pinned to. Call it again after a revision to give new links the update; call
+it whenever the Learner has something worth sharing, there is no limit on how
+often.` + idempotencyNote
 
 const descGetProgress = `Read the Learner's progress through one Roadmap, Milestone by Milestone:
 status, self-reported Confidence, latest mark, best mark, attempt count, and

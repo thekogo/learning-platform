@@ -24,6 +24,13 @@ export const routes = {
   /** One Roadmap with its Milestones. */
   roadmap: (roadmapId: string) => `/roadmaps/detail?${q({ id: roadmapId })}`,
 
+  /**
+   * A shared Roadmap: its latest Published Version, viewable by its owner
+   * (previewing what they published) or by anyone else (deciding whether to
+   * enroll, or already pinned). This is the page a share link opens to.
+   */
+  shared: (roadmapId: string) => `/shared?${q({ roadmap: roadmapId })}`,
+
   /** The Milestone reader. */
   milestone: (roadmapId: string, milestoneId: string) =>
     `/milestones?${q({ id: roadmapId, mid: milestoneId })}`,

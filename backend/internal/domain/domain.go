@@ -123,10 +123,34 @@ type Roadmap struct {
 	OwnerID    string
 	Title      string
 	Goal       string
+	ForkedFrom *string
 	DeletedAt  *time.Time
 	CreatedAt  time.Time
 	UpdatedAt  time.Time
 	Milestones []Milestone
+}
+
+// ---------------------------------------------------------------- sharing
+
+// A PublishedVersion is a frozen snapshot of a Roadmap, released by its owner
+// for others to learn from. It never changes once created.
+type PublishedVersion struct {
+	ID          string
+	RoadmapID   string
+	Title       string
+	Goal        string
+	PublishedAt time.Time
+}
+
+// A PublishedMilestone is one Milestone as it read at publish time.
+type PublishedMilestone struct {
+	ID             string
+	Ordinal        int
+	Title          string
+	Body           string
+	HasQuiz        bool
+	ReferenceCount int
+	References     []Reference
 }
 
 // Learner is a person learning something.

@@ -34,6 +34,18 @@ type CookieOptions struct {
 	// them out, so a deployment that relies on it can stop working without any
 	// change of ours. It also demands Secure, which is enforced below.
 	SameSite http.SameSite
+	// Partitioned adds the CHIPS attribute, which is what keeps a `SameSite=None`
+	// session working in a browser that blocks third-party cookies. The cookie is
+	// stored in a jar keyed by the top-level site rather than the shared one, so
+	// blocking no longer applies to it.
+	//
+	// Nothing is lost by partitioning here. The jar is keyed by the site the
+	// Learner is *looking at*, and the only such site is the web app; an Agent
+	// never presents this cookie, it presents an OAuth token. Set automatically
+	// alongside `SameSite=None` below, because that mode exists in this codebase
+	// for exactly one reason — the split-origin deployment — and in that
+	// deployment the cookie is always third-party.
+	Partitioned bool
 }
 
 // An API is the browser-facing handler set.
@@ -58,9 +70,13 @@ func NewAPI(svc *service.Service, auth *identity.Authenticator, cookie CookieOpt
 	}
 	// A `SameSite=None` cookie without `Secure` is rejected by every browser, so
 	// the combination would produce exactly the symptom this setting exists to
-	// avoid: no cookie, and nothing said about why.
+	// avoid: no cookie, and nothing said about why. `Partitioned` rides along for
+	// the same reason: without it Chrome's third-party cookie blocking drops the
+	// `Set-Cookie` on the floor and the Learner is bounced back to the sign-in
+	// form having apparently signed in successfully.
 	if cookie.SameSite == http.SameSiteNoneMode {
 		cookie.Secure = true
+		cookie.Partitioned = true
 	}
 	return &API{svc: svc, auth: auth, cookie: cookie}
 }
@@ -91,6 +107,9 @@ func (a *API) Mount(r gin.IRouter) {
 	in.GET("/roadmaps", a.listRoadmaps)
 	in.GET("/roadmaps/:id", a.getRoadmap)
 	in.DELETE("/roadmaps/:id", a.deleteRoadmap)
+	in.POST("/roadmaps/:id/publish", a.publishRoadmap)
+	in.GET("/roadmaps/:id/shared", a.getSharedRoadmap)
+	in.POST("/roadmaps/:id/enroll", a.enrollInShared)
 	in.GET("/roadmaps/:id/milestones/:mid", a.getMilestone)
 	in.PUT("/roadmaps/:id/milestones/:mid/progress", a.putProgress)
 	in.GET("/roadmaps/:id/milestones/:mid/quiz", a.getQuiz)

@@ -6,7 +6,14 @@
  * and content only appears once an Agent has connected and authored it.
  */
 
-import type { Confidence, Enrollment, MarkedAnswer, MilestoneProgress, MilestoneStatus } from "@/lib/api/types";
+import type {
+  Confidence,
+  Enrollment,
+  MarkedAnswer,
+  MilestoneProgress,
+  MilestoneStatus,
+  PublishedVersion,
+} from "@/lib/api/types";
 import { MOCK_ROADMAPS } from "./content";
 
 const STORAGE_KEY = "learning-platform.mock-state.v1";
@@ -46,6 +53,18 @@ export interface MockState {
   enrollments: Record<string, Enrollment>;
   progress: Record<string, MilestoneProgress>;
   attempts: MockAttempt[];
+  /**
+   * Published Versions, keyed by Roadmap id — mirrors `published_versions`,
+   * collapsed to "the latest one", which is all the mock ever needs: nothing
+   * here demonstrates an Enrollment staying pinned to an older Version.
+   */
+  published: Record<string, PublishedVersion>;
+  /**
+   * Roadmap ids this account is enrolled in without owning — mirrors an
+   * Enrollment whose `published_version_id` is set. `enrollments` alone
+   * cannot say this, because the owner's own Roadmap also has one.
+   */
+  pinned_roadmap_ids: string[];
 }
 
 function initialState(): MockState {
@@ -63,6 +82,8 @@ function initialState(): MockState {
     enrollments: {},
     progress: {},
     attempts: [],
+    published: {},
+    pinned_roadmap_ids: [],
   };
 }
 
@@ -144,6 +165,58 @@ export function enrollmentFor(roadmapId: string): Enrollment {
   };
   mutate((draft) => {
     draft.enrollments[roadmapId] = created;
+  });
+  return created;
+}
+
+/* --------------------------------------------------------------- sharing */
+
+let publishCounter = 0;
+
+/** Freezes a new Published Version, replacing whatever the "latest" one was. */
+export function publishRoadmap(roadmapId: string, title: string, goal: string): PublishedVersion {
+  publishCounter += 1;
+  const version: PublishedVersion = {
+    id: `pv-${roadmapId.slice(0, 8)}-${publishCounter}`,
+    roadmap_id: roadmapId,
+    title,
+    goal,
+    published_at: new Date().toISOString(),
+  };
+  mutate((draft) => {
+    draft.published[roadmapId] = version;
+  });
+  return version;
+}
+
+export function latestPublished(roadmapId: string): PublishedVersion | undefined {
+  return db().published[roadmapId];
+}
+
+/** True once this account has pinned to a Roadmap it does not own. */
+export function isPinned(roadmapId: string): boolean {
+  return db().pinned_roadmap_ids.includes(roadmapId);
+}
+
+/**
+ * The pinned-side counterpart of `enrollmentFor`: creates the Enrollment on
+ * first contact — explicit enroll or lazy, the first progress touch — and
+ * marks the Roadmap as pinned so it surfaces, unowned, in `GET /api/roadmaps`.
+ * Sticky, like every Enrollment: repeat calls return the same one.
+ */
+export function pinnedEnrollmentFor(roadmapId: string): Enrollment {
+  const existing = db().enrollments[roadmapId];
+  if (existing) return existing;
+
+  const created: Enrollment = {
+    id: `enr-${roadmapId.slice(0, 8)}`,
+    roadmap_id: roadmapId,
+    started_at: new Date().toISOString(),
+    last_reset_at: null,
+  };
+  mutate((draft) => {
+    draft.enrollments[roadmapId] = created;
+    if (!draft.pinned_roadmap_ids.includes(roadmapId)) draft.pinned_roadmap_ids.push(roadmapId);
   });
   return created;
 }

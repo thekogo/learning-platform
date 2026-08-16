@@ -141,6 +141,23 @@ describe("Roadmap detail", () => {
     });
   });
 
+  describe("sharing", () => {
+    it("publishes and shows a share link, then flips the button to publish again", async () => {
+      const user = userEvent.setup();
+      renderWithProviders(<RoadmapDetail roadmapId={INDEXING_ROADMAP.id} />);
+
+      await screen.findByRole("heading", { name: INDEXING_ROADMAP.title, level: 1 });
+      expect(screen.queryByRole("button", { name: /copy link/i })).not.toBeInTheDocument();
+
+      await user.click(screen.getByRole("button", { name: /^publish$/i }));
+
+      expect(await screen.findByRole("button", { name: /copy link/i })).toBeInTheDocument();
+      const shareLinkInput = screen.getByLabelText(/share link/i) as HTMLInputElement;
+      expect(shareLinkInput.value).toContain(routes.shared(INDEXING_ROADMAP.id));
+      expect(screen.getByRole("button", { name: /publish again/i })).toBeInTheDocument();
+    });
+  });
+
   it("explains a Roadmap that is not there", async () => {
     renderWithProviders(<RoadmapDetail roadmapId="00000000-0000-4000-8000-00000000dead" />);
 

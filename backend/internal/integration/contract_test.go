@@ -68,8 +68,8 @@ func TestResponseBodiesMatchTheContract(t *testing.T) {
 			t.Fatalf("expected 1 Roadmap, got %d", len(list))
 		}
 		assertShape(t, "RoadmapSummary", keysOf(t, list[0]),
-			"id", "title", "goal", "created_at", "updated_at", "milestone_count",
-			"completed_count", "in_progress_count", "average_confidence",
+			"id", "title", "goal", "owned", "forked_from_roadmap_id", "created_at", "updated_at",
+			"milestone_count", "completed_count", "in_progress_count", "average_confidence",
 			"attempt_count", "last_activity_at")
 
 		if list[0].CompletedCount != 1 || list[0].AttemptCount != 1 {
@@ -86,7 +86,8 @@ func TestResponseBodiesMatchTheContract(t *testing.T) {
 			t.Fatal(err)
 		}
 		assertShape(t, "RoadmapDetail", keysOf(t, detail),
-			"id", "title", "goal", "created_at", "updated_at", "enrollment", "milestones")
+			"id", "title", "goal", "owned", "forked_from_roadmap_id", "created_at", "updated_at",
+			"enrollment", "milestones")
 
 		if detail.Enrollment == nil {
 			t.Fatal("the Learner has an Enrollment and it should be reported")

@@ -49,11 +49,15 @@ type MilestoneQuizSummary struct {
 }
 
 // RoadmapSummary is `RoadmapSummary` — one line of GET /api/roadmaps, and the
-// Agent's orientation call.
+// Agent's orientation call. Owned is false for a Roadmap reached by sharing
+// rather than authored by this Learner; ForkedFrom is set when this Roadmap
+// began as a Fork of someone else's.
 type RoadmapSummary struct {
 	ID                string     `json:"id"`
 	Title             string     `json:"title"`
 	Goal              string     `json:"goal"`
+	Owned             bool       `json:"owned"`
+	ForkedFrom        *string    `json:"forked_from_roadmap_id"`
 	CreatedAt         time.Time  `json:"created_at"`
 	UpdatedAt         time.Time  `json:"updated_at"`
 	MilestoneCount    int        `json:"milestone_count"`
@@ -62,6 +66,29 @@ type RoadmapSummary struct {
 	AverageConfidence *float64   `json:"average_confidence"`
 	AttemptCount      int        `json:"attempt_count"`
 	LastActivityAt    *time.Time `json:"last_activity_at"`
+}
+
+// PublishedVersionView is `PublishedVersion` — POST /api/roadmaps/{id}/publish.
+type PublishedVersionView struct {
+	ID          string    `json:"id"`
+	RoadmapID   string    `json:"roadmap_id"`
+	Title       string    `json:"title"`
+	Goal        string    `json:"goal"`
+	PublishedAt time.Time `json:"published_at"`
+}
+
+// SharedRoadmapDetail is `SharedRoadmapDetail` — GET /api/roadmaps/{id}/shared,
+// the content of a Roadmap's latest Published Version. Owned is true when the
+// caller is previewing what they themselves published; Enrollment is present
+// only once the caller has actually enrolled, pinned or not.
+type SharedRoadmapDetail struct {
+	ID          string              `json:"id"`
+	Title       string              `json:"title"`
+	Goal        string              `json:"goal"`
+	PublishedAt time.Time           `json:"published_at"`
+	Owned       bool                `json:"owned"`
+	Enrollment  *EnrollmentView     `json:"enrollment"`
+	Milestones  []MilestoneListItem `json:"milestones"`
 }
 
 // EnrollmentView is `Enrollment`.
@@ -89,6 +116,8 @@ type RoadmapDetail struct {
 	ID         string              `json:"id"`
 	Title      string              `json:"title"`
 	Goal       string              `json:"goal"`
+	Owned      bool                `json:"owned"`
+	ForkedFrom *string             `json:"forked_from_roadmap_id"`
 	CreatedAt  time.Time           `json:"created_at"`
 	UpdatedAt  time.Time           `json:"updated_at"`
 	Enrollment *EnrollmentView     `json:"enrollment"`

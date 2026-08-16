@@ -9,6 +9,7 @@ import { useDeleteRoadmap, useResetEnrollment, useRoadmap } from "@/lib/api/hook
 import type { MilestoneListItem } from "@/lib/api/types";
 import { STATUS_LABEL, cx, plural, relativeTime } from "@/lib/format";
 import { ConfidenceDots } from "@/components/confidence";
+import { ShareRoadmap } from "@/components/roadmaps/share-roadmap";
 import { routes } from "@/lib/routes";
 import {
   Badge,
@@ -86,6 +87,11 @@ export function RoadmapDetail({ roadmapId }: { roadmapId: string }) {
       </nav>
 
       <PageHeader title={data.title} description={data.goal || undefined} />
+      {data.forked_from_roadmap_id ? (
+        <p className="-mt-6 mb-6 text-xs text-muted-foreground">
+          Forked from a Roadmap someone else shared.
+        </p>
+      ) : null}
 
       <Card className="mb-8 p-5">
         <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2 text-sm">
@@ -122,6 +128,7 @@ export function RoadmapDetail({ roadmapId }: { roadmapId: string }) {
           Manage this Roadmap
         </h2>
 
+        <ShareRoadmap roadmapId={data.id} title={data.title} />
         <ResetEnrollment roadmapId={data.id} hasProgress={done > 0} />
         <DeleteRoadmap roadmapId={data.id} title={data.title} />
       </section>
@@ -131,7 +138,7 @@ export function RoadmapDetail({ roadmapId }: { roadmapId: string }) {
 
 /* -------------------------------------------------------------------- row */
 
-function MilestoneRow({
+export function MilestoneRow({
   roadmapId,
   milestone,
 }: {

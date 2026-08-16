@@ -459,6 +459,12 @@ func TestResetPasswordRefusesAnUnusableRequest(t *testing.T) {
 // The pairing with Secure is not a nicety. A `SameSite=None` cookie without it
 // is dropped by every browser, which produces precisely the symptom the setting
 // was chosen to avoid — so it is forced rather than trusted to configuration.
+//
+// Partitioned is forced for the same reason, and was learned the same way. A
+// `SameSite=None` cookie is by definition third-party, and Chrome blocks those
+// by user preference: it accepted the login, refused the `Set-Cookie`, and left
+// the Learner staring at the sign-in form one navigation later, apparently
+// having signed in. CHIPS is what makes the session survive that.
 func TestSameSiteNoneIsOptInAndForcesSecure(t *testing.T) {
 	t.Parallel()
 
@@ -487,5 +493,23 @@ func TestSameSiteNoneIsOptInAndForcesSecure(t *testing.T) {
 	}
 	if !c.Secure {
 		t.Error("SameSite=None without Secure is dropped by browsers; Secure must be forced on")
+	}
+	if !c.Partitioned {
+		t.Error("SameSite=None without Partitioned is blocked wherever third-party cookies are; Partitioned must be forced on")
+	}
+
+	// A clear has to name the same jar as the cookie it is clearing, or signing
+	// out leaves the session in place.
+	out := h.post(t, "/api/auth/logout", "", c)
+	if out.Code != http.StatusNoContent {
+		t.Fatalf("logout status %d: %s", out.Code, out.Body.String())
+	}
+	cleared := sessionCookie(t, out)
+	if cleared.Value != "" || cleared.MaxAge >= 0 {
+		t.Fatalf("logout did not clear the cookie: %+v", cleared)
+	}
+	if !cleared.Partitioned || !cleared.Secure || cleared.SameSite != http.SameSiteNoneMode {
+		t.Errorf("the clear must match the attributes that set it, got Partitioned=%v Secure=%v SameSite=%v",
+			cleared.Partitioned, cleared.Secure, cleared.SameSite)
 	}
 }

@@ -11,6 +11,7 @@ import (
 
 	"github.com/thekogo/learning-platform/backend/internal/apierr"
 	"github.com/thekogo/learning-platform/backend/internal/domain"
+	"github.com/thekogo/learning-platform/backend/internal/service"
 )
 
 // respondError writes the one error envelope the whole API speaks.
@@ -235,6 +236,56 @@ func (a *API) resetEnrollment(c *gin.Context) {
 		return
 	}
 	out, err := a.svc.ResetEnrollment(c.Request.Context(), caller(c).Learner.ID, ids[0])
+	if err != nil {
+		respondError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, out)
+}
+
+// POST /api/roadmaps/{id}/publish
+//
+// The MCP tool of the same name answers with service.PublishedVersionWritten,
+// which carries idempotency and count fields an Agent cares about; the wire
+// contract for this route is the plainer `PublishedVersion` shape, so the
+// handler narrows it rather than serving the tool's response verbatim.
+func (a *API) publishRoadmap(c *gin.Context) {
+	ids, ok := pathIDs(c, "id")
+	if !ok {
+		return
+	}
+	written, err := a.svc.PublishRoadmap(c.Request.Context(), caller(c).Learner.ID, "", ids[0])
+	if err != nil {
+		respondError(c, err)
+		return
+	}
+	c.JSON(http.StatusCreated, service.PublishedVersionView{
+		ID: written.PublishedVersionID, RoadmapID: written.RoadmapID,
+		Title: written.Title, Goal: written.Goal, PublishedAt: written.PublishedAt,
+	})
+}
+
+// GET /api/roadmaps/{id}/shared
+func (a *API) getSharedRoadmap(c *gin.Context) {
+	ids, ok := pathIDs(c, "id")
+	if !ok {
+		return
+	}
+	detail, err := a.svc.GetSharedRoadmap(c.Request.Context(), caller(c).Learner.ID, ids[0])
+	if err != nil {
+		respondError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, detail)
+}
+
+// POST /api/roadmaps/{id}/enroll
+func (a *API) enrollInShared(c *gin.Context) {
+	ids, ok := pathIDs(c, "id")
+	if !ok {
+		return
+	}
+	out, err := a.svc.EnrollInShared(c.Request.Context(), caller(c).Learner.ID, ids[0])
 	if err != nil {
 		respondError(c, err)
 		return

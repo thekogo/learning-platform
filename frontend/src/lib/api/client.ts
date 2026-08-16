@@ -20,6 +20,7 @@ import type {
   AuthorizationRequest,
   Credentials,
   ConnectionStatus,
+  Enrollment,
   EnrollmentResetResponse,
   Learner,
   MilestoneDetail,
@@ -28,9 +29,11 @@ import type {
   MarkedAttempt,
   PasswordResetInput,
   PasswordResetResult,
+  PublishedVersion,
   Quiz,
   RoadmapDetail,
   RoadmapListResponse,
+  SharedRoadmapDetail,
   SignupResult,
   SubmitAttemptInput,
   Uuid,
@@ -204,6 +207,26 @@ export const api = {
     request<EnrollmentResetResponse>(`/roadmaps/${encode(roadmapId)}/enrollment/reset`, {
       method: "POST",
     }),
+
+  /* ---------------------------------------------------------- sharing */
+
+  /** `POST /api/roadmaps/{id}/publish` — owner only. Freezes the current Draft. */
+  publishRoadmap: (roadmapId: Uuid) =>
+    request<PublishedVersion>(`/roadmaps/${encode(roadmapId)}/publish`, { method: "POST" }),
+
+  /**
+   * `GET /api/roadmaps/{id}/shared` — the latest Published Version, owner or
+   * not. 404 if the owner has never published.
+   */
+  getSharedRoadmap: (roadmapId: Uuid, signal?: AbortSignal) =>
+    request<SharedRoadmapDetail>(`/roadmaps/${encode(roadmapId)}/shared`, { signal }),
+
+  /**
+   * `POST /api/roadmaps/{id}/enroll` — non-owner only, pins to the latest
+   * Published Version. Sticky: repeat calls return the same Enrollment.
+   */
+  enrollInShared: (roadmapId: Uuid) =>
+    request<Enrollment>(`/roadmaps/${encode(roadmapId)}/enroll`, { method: "POST" }),
 };
 
 export type Api = typeof api;

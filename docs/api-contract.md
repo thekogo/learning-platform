@@ -1,4 +1,4 @@
-# API contract — Phase 1
+# API contract — Phase 1 and Phase 1.5
 
 The coordination point between the Go backend and the Next.js frontend. Both sides build
 against this; neither invents its own shape. Terms are as defined in [CONTEXT.md](../CONTEXT.md).
@@ -37,11 +37,24 @@ so Roadmap and Milestone ids travel in the query string — `/roadmaps/detail?id
 `/roadmaps/{id}`. Every URL is built in `frontend/src/lib/routes.ts` and nowhere else.
 
 **`SESSION_COOKIE_SAMESITE=none` is the escape hatch**, and it is opt-in for a reason. It
-makes the session a third-party cookie: Safari blocks those outright and Chrome is phasing
-them out, so a deployment resting on it can stop working with no change of ours and no error
-anyone can see. It also requires `Secure`, which the backend forces on rather than trusting
-configuration — a `SameSite=None` cookie without it is dropped by every browser, producing
-exactly the symptom the setting was chosen to avoid.
+makes the session a third-party cookie: Safari blocks those outright and Chrome blocks them
+by user preference, so a deployment resting on it can stop working with no change of ours
+and no error anyone can see. It also requires `Secure`, which the backend forces on rather
+than trusting configuration — a `SameSite=None` cookie without it is dropped by every
+browser, producing exactly the symptom the setting was chosen to avoid.
+
+`none` therefore also forces **`Partitioned`** (CHIPS), which is what keeps it working in a
+Chrome that blocks third-party cookies. The cookie moves to a jar keyed by the top-level site
+instead of the shared one, and blocking stops applying to it. Nothing is given up: that key
+is the site the Learner is looking at, and the only such site is the web app — an Agent
+presents an OAuth token, never this cookie.
+
+The failure it prevents is worth naming, because it does not look like a cookie problem.
+Chrome accepts the login, returns 200 with the Learner, and silently drops the `Set-Cookie`
+("blocked due to user preference" in DevTools, nothing in the page). The app seeds its
+session from the response and moves to `/roadmaps`; the very next `GET /api/auth/session`
+goes out with no cookie, answers 401, and the sign-in form comes back — at the signed-in
+URL. It reads as a broken redirect, not a refused cookie.
 
 Use it to get a split-origin deployment working before a domain exists (`*.web.app` for the
 frontend, `*.run.app` for the API), and treat it as temporary. One apex domain remains the
@@ -254,15 +267,17 @@ MilestoneProgress    { status, confidence?, completed_at? }  // status: not_star
 MilestoneQuizSummary { attempt_count, latest_score?, best_score?,
                        question_count?, last_attempt_at? }
 
-RoadmapSummary { id, title, goal, created_at, updated_at, milestone_count,
-                 completed_count, in_progress_count, average_confidence?,
+// owned and forked_from_roadmap_id are Phase 1.5 (Sharing) additions — see that section.
+RoadmapSummary { id, title, goal, owned, forked_from_roadmap_id?, created_at, updated_at,
+                 milestone_count, completed_count, in_progress_count, average_confidence?,
                  attempt_count, last_activity_at? }
 GET /api/roadmaps            -> { roadmaps: RoadmapSummary[] }
 
 Enrollment        { id, roadmap_id, started_at, last_reset_at? }
 MilestoneListItem { id, ordinal, title, has_quiz, reference_count,
                     progress: MilestoneProgress, quiz?: MilestoneQuizSummary }
-GET /api/roadmaps/{id}       -> { id, title, goal, created_at, updated_at,
+GET /api/roadmaps/{id}       -> { id, title, goal, owned, forked_from_roadmap_id?,
+                                  created_at, updated_at,
                                   enrollment?: Enrollment,
                                   milestones: MilestoneListItem[] }
 
@@ -317,6 +332,126 @@ are low.
 
 Every write tool accepts `client_request_id`. Replaying one returns the stored response
 instead of writing again.
+
+## Sharing (Phase 1.5)
+
+Draft/Published split, Published Versions as full snapshots, Enrollments pinned to a
+version, automatic copy-on-write forking, link-only sharing. Terms are as defined in
+[CONTEXT.md](../CONTEXT.md); the design is [ADR-0002](./adr/0002-copy-on-write-fork-for-shared-roadmaps.md).
+
+**Migration status:** `migrations/000005_sharing.up.sql` is applied. `backend/internal/domain`
+(`domain.Roadmap.ForkedFrom`, `domain.PublishedVersion`, `domain.PublishedMilestone`) and
+`backend/internal/store/publishing.go` (`PublishRoadmap`, `LatestPublishedVersion`,
+`GetPublishedVersion`, `ListPublishedMilestones`, `GetPublishedMilestone`,
+`PublishedMilestoneBelongsTo`, `PublishedQuizForMilestone`) exist and build. Everything above
+the store layer — forking, service, MCP, web — is what this section specifies for
+implementation.
+
+### The share link
+
+There is no separate token. **The share link is the Roadmap's own id** —
+`GET /api/roadmaps/{id}/shared` — and it always resolves to that Roadmap's *latest* Published
+Version. The frontend builds the link client-side; the backend issues no token for it. This is
+"link only" in the sense CONTEXT.md means: nothing is listed or searchable, but the id alone is
+enough to view it, once signed in — there is no anonymous access anywhere in this product, so a
+visitor with no session hits the sign-in wall first, same as every other page.
+
+### Which Published Version an Enrollment pins to
+
+Chosen once, at the moment a non-owner enrolls: whatever `LatestPublishedVersion` returns *then*.
+It never moves, even if the owner publishes again later — CONTEXT.md's "editing produces a later
+[Published Version]" is what the *link* reflects for a new visitor, not what an existing
+Enrollment is pinned to. The owner's own progress is never pinned: `enrollments.published_version_id`
+is null for the owner's Enrollment on their own Roadmap, exactly as Phase 1 already has it.
+
+### Forking
+
+The moment a non-owner's Agent tries to change what they are pinned to — any of `update_roadmap`,
+`add_milestone`, `update_milestone`, `delete_milestone`, `reorder_milestones`, `attach_quiz`,
+`update_quiz` — the backend transparently creates a Fork: a brand-new Roadmap, owned by that
+Learner, `forked_from` the original, seeded by copying their pinned Published Version's Milestones,
+References and Quizzes into fresh, live, editable rows. The edit the Agent sent is then applied to
+the Fork, not the original. The response's `roadmap_id` is the **Fork's** id, not the one the Agent
+sent, and every affected tool's result gains `"forked": true` so the Agent notices and uses the new
+id from then on — get this wrong and the Agent keeps editing an id that 404s next call.
+
+The Learner's pre-fork Enrollment and progress on the original stay exactly where they were —
+nothing migrates to the Fork. A Fork starts with no Enrollment; one is created lazily on first
+progress-touching call, exactly like Phase 1 already does for a freshly created Roadmap.
+
+Only an *owner* may call `publish_roadmap` — that one locks normally (`LockRoadmap`) rather than
+forking, and `create_roadmap` never forks either.
+
+**Read-only web routes are unaffected.** The web app has no authoring routes in Phase 1 (PUT
+progress, POST attempts, DELETE roadmap, POST enrollment/reset are not authoring), so nothing on
+the web side triggers a Fork. `DELETE /api/roadmaps/{id}` on a Roadmap the caller does not own
+continues to 404, same as today.
+
+### Read paths stay on the same URLs
+
+A signed-in Learner enrolled (owned or pinned) in a Roadmap studies it through the *same* routes
+regardless of which: `GET /api/roadmaps/{id}/milestones/{mid}`, the progress/quiz/attempt routes,
+all unchanged in shape. The ids a pinned Learner uses in those URLs are the `id`s
+`GET .../shared` handed them — which are Published Milestone / Published Quiz ids under the
+hood, but travel as the same opaque `id` / `milestone_id` fields the owner's own routes use. The
+frontend does not need to know which mode it is in beyond the `owned` flag described below; the
+backend resolves owned-vs-pinned per (learner, roadmap_id) internally.
+
+### New and changed endpoints
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| `POST` | `/api/roadmaps/{id}/publish` | Owner only. Freezes the current Draft into a new Published Version |
+| `GET` | `/api/roadmaps/{id}/shared` | The latest Published Version's content — owner or not. 404 if never published |
+| `POST` | `/api/roadmaps/{id}/enroll` | Non-owner only. Pins to the latest Published Version; sticky if already enrolled. 409 if the caller owns the Roadmap |
+
+`GET /api/roadmaps` and `GET /api/roadmaps/{id}` gain fields (below) so a Learner's Roadmaps list
+includes ones they are pinned to, not only ones they own.
+
+### New and changed response bodies
+
+```ts
+PublishedVersion { id, roadmap_id, title, goal, published_at }
+POST /api/roadmaps/{id}/publish -> PublishedVersion
+
+// owned: this Learner owns the Roadmap being viewed — the caller of GET .../shared may be
+// the owner (previewing what they published) or someone else (pinned or about to enroll).
+// milestones[].id are Published Milestone ids; use them exactly like owned Milestone ids
+// against the existing milestone/progress/quiz/attempt routes.
+SharedRoadmapDetail { id, title, goal, published_at, owned: boolean,
+                      enrollment?: Enrollment,
+                      milestones: MilestoneListItem[] }
+GET /api/roadmaps/{id}/shared -> SharedRoadmapDetail
+
+POST /api/roadmaps/{id}/enroll -> Enrollment
+
+// RoadmapSummary and RoadmapDetail (existing shapes) both gain:
+//   owned: boolean                    — false when this is a pinned, not owned, Roadmap
+//   forked_from_roadmap_id?: string   — set when this Roadmap began as a Fork
+```
+
+`owned` is required (not optional) on both `RoadmapSummary` and `RoadmapDetail`; every existing
+Phase 1 row simply always has `owned: true`.
+
+### MCP: `publish_roadmap`
+
+| Tool | Purpose |
+| --- | --- |
+| `publish_roadmap` | Owner only. Freezes the Draft into a new Published Version |
+
+Input: `{roadmap_id, client_request_id?}` — idempotent like every other write.
+Output: `{roadmap_id, published_version_id, title, goal, milestone_count, published_at}`.
+
+Every existing authoring tool (`update_roadmap`, `add_milestone`, `update_milestone`,
+`delete_milestone`, `reorder_milestones`, `attach_quiz`, `update_quiz`) gains a `forked: boolean`
+field on its result, `false` unless this call just created a Fork — in which case `roadmap_id` in
+the same result is the Fork's id, and the Agent must use it from then on. Document this in each
+tool's description: an Agent reading only the JSON schema, not this file, still has to find out.
+
+### Deliberately out of scope for this slice
+
+No unpublish/delete-a-Published-Version tool. No owner-facing enrollment or fork counts. No
+per-Published-Version share links — only "the latest", by Roadmap id.
 
 ## Validation, server-side
 

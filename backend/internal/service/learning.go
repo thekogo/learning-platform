@@ -93,29 +93,40 @@ type MarkedAttempt struct {
 	Answers       []MarkedAnswerView `json:"answers"`
 }
 
-// GetQuiz reads a Milestone's Quiz for the Learner to sit.
+// GetQuiz reads a Milestone's Quiz for the Learner to sit — owned, or pinned
+// via sharing.
 func (s *Service) GetQuiz(ctx context.Context, learnerID, roadmapID, milestoneID string) (QuizView, error) {
-	m, err := s.milestoneOfOwnedRoadmap(ctx, learnerID, roadmapID, milestoneID)
+	ma, err := s.milestoneAccessFor(ctx, learnerID, roadmapID, milestoneID)
 	if err != nil {
 		return QuizView{}, err
 	}
-	quiz, err := s.store.QuizForMilestone(ctx, milestoneID)
+	quiz, err := s.quizForAccess(ctx, ma.access, milestoneID)
 	if err != nil {
 		return QuizView{}, notFound(err, fmt.Sprintf("Milestone %s has no Quiz.", milestoneID))
 	}
-	return NewQuizView(quiz, m.Title), nil
+	return NewQuizView(quiz, ma.title), nil
+}
+
+func (s *Service) quizForAccess(ctx context.Context, access roadmapAccess, milestoneID string) (domain.Quiz, error) {
+	if access.owned {
+		return s.store.QuizForMilestone(ctx, milestoneID)
+	}
+	return s.store.PublishedQuizForMilestone(ctx, milestoneID)
 }
 
 // SubmitAttempt marks a submission and appends the Attempt.
 //
 // Marking is server-side and immediate. The Attempt is appended, never
 // updated: retakes are unlimited and every one is kept, because the history of
-// what was got wrong is the point of the platform.
+// what was got wrong is the point of the platform. Works the same whether the
+// Roadmap is owned or pinned via sharing — only which tables it lands in
+// differs, and that is decided once, here.
 func (s *Service) SubmitAttempt(ctx context.Context, learnerID, roadmapID, milestoneID string, answers []domain.SubmittedAnswer) (MarkedAttempt, error) {
-	if _, err := s.milestoneOfOwnedRoadmap(ctx, learnerID, roadmapID, milestoneID); err != nil {
+	ma, err := s.milestoneAccessFor(ctx, learnerID, roadmapID, milestoneID)
+	if err != nil {
 		return MarkedAttempt{}, err
 	}
-	quiz, err := s.store.QuizForMilestone(ctx, milestoneID)
+	quiz, err := s.quizForAccess(ctx, ma.access, milestoneID)
 	if err != nil {
 		return MarkedAttempt{}, notFound(err, fmt.Sprintf("Milestone %s has no Quiz to attempt.", milestoneID))
 	}
@@ -134,11 +145,19 @@ func (s *Service) SubmitAttempt(ctx context.Context, learnerID, roadmapID, miles
 
 	var rec store.AttemptRecord
 	err = s.store.InTx(ctx, func(tx *store.Store) error {
-		enrollmentID, err := tx.EnsureEnrollment(ctx, learnerID, roadmapID)
+		if ma.access.owned {
+			enrollmentID, err := tx.EnsureEnrollment(ctx, learnerID, roadmapID)
+			if err != nil {
+				return err
+			}
+			rec, err = tx.RecordAttempt(ctx, enrollmentID, quiz.ID, milestoneID, marking)
+			return err
+		}
+		enrollment, err := tx.EnsurePinnedEnrollment(ctx, learnerID, roadmapID)
 		if err != nil {
 			return err
 		}
-		rec, err = tx.RecordAttempt(ctx, enrollmentID, quiz.ID, milestoneID, marking)
+		rec, err = tx.RecordPublishedAttempt(ctx, enrollment.ID, quiz.ID, milestoneID, marking)
 		return err
 	})
 	if err != nil {
@@ -163,25 +182,39 @@ func (s *Service) SubmitAttempt(ctx context.Context, learnerID, roadmapID, miles
 }
 
 // GetAttempt reads one past Attempt in the same shape a fresh submission
-// returns, so that a Learner can review an Attempt long after sitting it.
+// returns, so that a Learner can review an Attempt long after sitting it —
+// owned, or pinned via sharing.
 //
 // The key comes from the Attempt's own snapshot rather than from the current
 // Quiz: the Agent may well have rewritten it since, which is exactly what a
 // low mark provokes.
 func (s *Service) GetAttempt(ctx context.Context, learnerID, roadmapID, milestoneID, attemptID string) (MarkedAttempt, error) {
-	if _, err := s.milestoneOfOwnedRoadmap(ctx, learnerID, roadmapID, milestoneID); err != nil {
-		return MarkedAttempt{}, err
-	}
-	enrollment, found, err := s.store.FindEnrollment(ctx, learnerID, roadmapID)
+	ma, err := s.milestoneAccessFor(ctx, learnerID, roadmapID, milestoneID)
 	if err != nil {
 		return MarkedAttempt{}, err
 	}
-	if !found {
-		return MarkedAttempt{}, apierr.NotFound(attemptMissing(attemptID))
-	}
-	rec, err := s.store.GetAttempt(ctx, enrollment.ID, milestoneID, attemptID)
-	if err != nil {
-		return MarkedAttempt{}, notFound(err, attemptMissing(attemptID))
+
+	var rec store.AttemptRecord
+	if ma.access.owned {
+		enrollment, found, err := s.store.FindEnrollment(ctx, learnerID, roadmapID)
+		if err != nil {
+			return MarkedAttempt{}, err
+		}
+		if !found {
+			return MarkedAttempt{}, apierr.NotFound(attemptMissing(attemptID))
+		}
+		rec, err = s.store.GetAttempt(ctx, enrollment.ID, milestoneID, attemptID)
+		if err != nil {
+			return MarkedAttempt{}, notFound(err, attemptMissing(attemptID))
+		}
+	} else {
+		if ma.access.enrollmentID == nil {
+			return MarkedAttempt{}, apierr.NotFound(attemptMissing(attemptID))
+		}
+		rec, err = s.store.GetPublishedAttempt(ctx, *ma.access.enrollmentID, milestoneID, attemptID)
+		if err != nil {
+			return MarkedAttempt{}, notFound(err, attemptMissing(attemptID))
+		}
 	}
 
 	out := MarkedAttempt{
@@ -207,7 +240,8 @@ func attemptMissing(attemptID string) string {
 
 // ---------------------------------------------------------------- progress
 
-// SetMilestoneProgress records completion and Confidence for one Milestone.
+// SetMilestoneProgress records completion and Confidence for one Milestone —
+// owned, or pinned via sharing.
 //
 // Confidence is the Learner's own rating and is never inferred, so it is only
 // written when one was actually sent. Sending it as null clears it, which is a
@@ -226,17 +260,26 @@ func (s *Service) SetMilestoneProgress(ctx context.Context, learnerID, roadmapID
 			return MilestoneProgressView{}, s.reject(ctx, learnerID, surfaceSetProgress, r)
 		}
 	}
-	if _, err := s.milestoneOfOwnedRoadmap(ctx, learnerID, roadmapID, milestoneID); err != nil {
+	ma, err := s.milestoneAccessFor(ctx, learnerID, roadmapID, milestoneID)
+	if err != nil {
 		return MilestoneProgressView{}, err
 	}
 
 	var p domain.MilestoneProgress
-	err := s.store.InTx(ctx, func(tx *store.Store) error {
-		enrollmentID, err := tx.EnsureEnrollment(ctx, learnerID, roadmapID)
+	err = s.store.InTx(ctx, func(tx *store.Store) error {
+		if ma.access.owned {
+			enrollmentID, err := tx.EnsureEnrollment(ctx, learnerID, roadmapID)
+			if err != nil {
+				return err
+			}
+			p, err = tx.SetMilestoneProgress(ctx, enrollmentID, milestoneID, status, confidence, confidenceGiven)
+			return err
+		}
+		enrollment, err := tx.EnsurePinnedEnrollment(ctx, learnerID, roadmapID)
 		if err != nil {
 			return err
 		}
-		p, err = tx.SetMilestoneProgress(ctx, enrollmentID, milestoneID, status, confidence, confidenceGiven)
+		p, err = tx.SetPublishedMilestoneProgress(ctx, enrollment.ID, milestoneID, status, confidence, confidenceGiven)
 		return err
 	})
 	if err != nil {
@@ -245,27 +288,36 @@ func (s *Service) SetMilestoneProgress(ctx context.Context, learnerID, roadmapID
 	return progressView(p), nil
 }
 
-// ResetEnrollment clears the Learner's progress on a Roadmap. Attempts
-// survive: they are kept forever and are never erased by a reset.
+// ResetEnrollment clears the Learner's progress on a Roadmap — owned, or
+// pinned via sharing. Attempts survive: they are kept forever and are never
+// erased by a reset.
 func (s *Service) ResetEnrollment(ctx context.Context, learnerID, roadmapID string) (EnrollmentView, error) {
-	if _, err := s.store.RoadmapOwnedBy(ctx, learnerID, roadmapID); err != nil {
+	access, err := s.resolveAccess(ctx, learnerID, roadmapID)
+	if err != nil {
 		return EnrollmentView{}, notFound(err, roadmapMissing(roadmapID))
 	}
 
 	var out EnrollmentView
-	err := s.store.InTx(ctx, func(tx *store.Store) error {
-		enrollmentID, err := tx.EnsureEnrollment(ctx, learnerID, roadmapID)
-		if err != nil {
-			return err
+	err = s.store.InTx(ctx, func(tx *store.Store) error {
+		var enrollmentID string
+		if access.owned {
+			id, err := tx.EnsureEnrollment(ctx, learnerID, roadmapID)
+			if err != nil {
+				return err
+			}
+			enrollmentID = id
+		} else {
+			e, err := tx.EnsurePinnedEnrollment(ctx, learnerID, roadmapID)
+			if err != nil {
+				return err
+			}
+			enrollmentID = e.ID
 		}
 		e, err := tx.ResetEnrollment(ctx, enrollmentID)
 		if err != nil {
 			return err
 		}
-		out = EnrollmentView{
-			ID: e.ID, RoadmapID: e.RoadmapID,
-			StartedAt: e.StartedAt, LastResetAt: e.LastResetAt,
-		}
+		out = *enrollmentView(e)
 		return nil
 	})
 	return out, err

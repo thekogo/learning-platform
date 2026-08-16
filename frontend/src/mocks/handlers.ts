@@ -27,10 +27,17 @@ import type {
   Quiz,
   QuizQuestion,
   RoadmapSummary,
+  SharedRoadmapDetail,
   SubmitAttemptInput,
 } from "@/lib/api/types";
 import { findMockAuthorization, mockDecisionRedirect } from "./authorizations";
-import { MOCK_ROADMAPS, findMilestone, findRoadmap, type MockQuestion } from "./content";
+import {
+  MOCK_ROADMAPS,
+  MOCK_SHARED_ROADMAP,
+  findRoadmap,
+  type MockQuestion,
+  type MockRoadmap,
+} from "./content";
 import {
   attemptsFor,
   createAccount,
@@ -39,8 +46,12 @@ import {
   enrollmentFor,
   findAttempt,
   isDeleted,
+  isPinned,
+  latestPublished,
   mutate,
+  pinnedEnrollmentFor,
   progressFor,
+  publishRoadmap,
   resetDemo,
   setPasswordAndSignIn,
   setProgress,
@@ -91,9 +102,40 @@ function liveRoadmap(roadmapId: string) {
   return findRoadmap(roadmapId);
 }
 
-function liveMilestone(roadmapId: string, milestoneId: string) {
-  if (!db().content_authored || isDeleted(roadmapId)) return undefined;
-  return findMilestone(roadmapId, milestoneId);
+/**
+ * Resolves a Roadmap id for study — milestone, progress, quiz and Attempt
+ * routes — regardless of whether this account owns it. The mock's one
+ * pre-published `MOCK_SHARED_ROADMAP` is reachable this way exactly like the
+ * real backend reaches a pinned Learner's content: through the Published
+ * snapshot, not gated on `content_authored`, which only ever describes this
+ * account's own material.
+ */
+function studyRoadmap(roadmapId: string): MockRoadmap | undefined {
+  return liveRoadmap(roadmapId) ?? (roadmapId === MOCK_SHARED_ROADMAP.id ? MOCK_SHARED_ROADMAP : undefined);
+}
+
+function studyMilestone(roadmapId: string, milestoneId: string) {
+  const roadmap = studyRoadmap(roadmapId);
+  const milestone = roadmap?.milestones.find((item) => item.id === milestoneId);
+  if (!roadmap || !milestone) return undefined;
+  return { roadmap, milestone };
+}
+
+/** Whether this account owns roadmapId — the same test `GET .../shared` uses. */
+function isOwned(roadmapId: string): boolean {
+  return Boolean(liveRoadmap(roadmapId));
+}
+
+function milestoneListItems(roadmap: MockRoadmap): MilestoneListItem[] {
+  return roadmap.milestones.map((milestone) => ({
+    id: milestone.id,
+    ordinal: milestone.ordinal,
+    title: milestone.title,
+    has_quiz: milestone.quiz != null,
+    reference_count: milestone.references.length,
+    progress: progressFor(milestone.id),
+    quiz: milestone.quiz ? quizSummary(roadmap.id, milestone.id) : null,
+  }));
 }
 
 function quizSummary(roadmapId: string, milestoneId: string): MilestoneQuizSummary {
@@ -339,7 +381,7 @@ export const handlers = [
     if (denied) return denied;
     await think();
 
-    const roadmaps: RoadmapSummary[] = visibleRoadmaps().map((roadmap) => {
+    function summarize(roadmap: MockRoadmap, owned: boolean): RoadmapSummary {
       const statuses = roadmap.milestones.map((milestone) => progressFor(milestone.id));
       const rated = statuses
         .map((progress) => progress.confidence)
@@ -356,6 +398,8 @@ export const handlers = [
         id: roadmap.id,
         title: roadmap.title,
         goal: roadmap.goal,
+        owned,
+        forked_from_roadmap_id: null,
         created_at: roadmap.created_at,
         updated_at: roadmap.updated_at,
         milestone_count: roadmap.milestones.length,
@@ -368,7 +412,14 @@ export const handlers = [
         attempt_count: attempts.length,
         last_activity_at: activity.at(-1) ?? null,
       };
-    });
+    }
+
+    const roadmaps: RoadmapSummary[] = [
+      ...visibleRoadmaps().map((roadmap) => summarize(roadmap, true)),
+      // Pinned via sharing: this is the only place a Learner finds a shared
+      // Roadmap again after enrolling — there is no separate endpoint for it.
+      ...(isPinned(MOCK_SHARED_ROADMAP.id) ? [summarize(MOCK_SHARED_ROADMAP, false)] : []),
+    ];
 
     return HttpResponse.json({ roadmaps });
   }),
@@ -382,24 +433,16 @@ export const handlers = [
     const roadmap = liveRoadmap(roadmapId);
     if (!roadmap) return fail(404, "not_found", "That Roadmap does not exist.");
 
-    const milestones: MilestoneListItem[] = roadmap.milestones.map((milestone) => ({
-      id: milestone.id,
-      ordinal: milestone.ordinal,
-      title: milestone.title,
-      has_quiz: milestone.quiz != null,
-      reference_count: milestone.references.length,
-      progress: progressFor(milestone.id),
-      quiz: milestone.quiz ? quizSummary(roadmap.id, milestone.id) : null,
-    }));
-
     return HttpResponse.json({
       id: roadmap.id,
       title: roadmap.title,
       goal: roadmap.goal,
+      owned: true,
+      forked_from_roadmap_id: null,
       created_at: roadmap.created_at,
       updated_at: roadmap.updated_at,
       enrollment: enrollmentFor(roadmap.id),
-      milestones,
+      milestones: milestoneListItems(roadmap),
     });
   }),
 
@@ -428,7 +471,7 @@ export const handlers = [
 
     const roadmapId = String(params.roadmapId);
     const milestoneId = String(params.milestoneId);
-    const found = liveMilestone(roadmapId, milestoneId);
+    const found = studyMilestone(roadmapId, milestoneId);
     if (!found) return fail(404, "not_found", "That Milestone does not exist.");
 
     const { roadmap, milestone } = found;
@@ -459,7 +502,7 @@ export const handlers = [
 
       const roadmapId = String(params.roadmapId);
       const milestoneId = String(params.milestoneId);
-      if (!liveMilestone(roadmapId, milestoneId)) {
+      if (!studyMilestone(roadmapId, milestoneId)) {
         return fail(404, "not_found", "That Milestone does not exist.");
       }
 
@@ -477,7 +520,8 @@ export const handlers = [
         return fail(400, "bad_request", "`confidence` must be between 1 and 5, or null.");
       }
 
-      enrollmentFor(roadmapId);
+      if (isOwned(roadmapId)) enrollmentFor(roadmapId);
+      else pinnedEnrollmentFor(roadmapId);
       return HttpResponse.json(setProgress(milestoneId, status, confidence));
     },
   ),
@@ -489,7 +533,7 @@ export const handlers = [
     if (denied) return denied;
     await think();
 
-    const found = liveMilestone(String(params.roadmapId), String(params.milestoneId));
+    const found = studyMilestone(String(params.roadmapId), String(params.milestoneId));
     if (!found) return fail(404, "not_found", "That Milestone does not exist.");
     if (!found.milestone.quiz) {
       return fail(404, "not_found", "This Milestone has no Quiz.");
@@ -513,7 +557,7 @@ export const handlers = [
 
       const roadmapId = String(params.roadmapId);
       const milestoneId = String(params.milestoneId);
-      const found = liveMilestone(roadmapId, milestoneId);
+      const found = studyMilestone(roadmapId, milestoneId);
       if (!found?.milestone.quiz) {
         return fail(404, "not_found", "This Milestone has no Quiz.");
       }
@@ -562,7 +606,8 @@ export const handlers = [
       };
 
       // Append-only, exactly as the schema demands.
-      enrollmentFor(roadmapId);
+      if (isOwned(roadmapId)) enrollmentFor(roadmapId);
+      else pinnedEnrollmentFor(roadmapId);
       mutate((draft) => {
         draft.attempts.push({ ...attempt, roadmap_id: roadmapId, milestone_id: milestoneId });
       });
@@ -640,6 +685,82 @@ export const handlers = [
 
     // Bare, exactly as the backend sends it — not wrapped in `{enrollment}`.
     return HttpResponse.json(db().enrollments[roadmapId]);
+  }),
+
+  /* ---------------------------------------------------------- sharing */
+
+  http.post(`${BASE}/roadmaps/:roadmapId/publish`, async ({ params }) => {
+    const denied = unauthenticated();
+    if (denied) return denied;
+    await think();
+
+    const roadmapId = String(params.roadmapId);
+    const roadmap = liveRoadmap(roadmapId);
+    if (!roadmap) return fail(404, "not_found", "That Roadmap does not exist.");
+
+    return HttpResponse.json(publishRoadmap(roadmapId, roadmap.title, roadmap.goal), {
+      status: 201,
+    });
+  }),
+
+  http.get(`${BASE}/roadmaps/:roadmapId/shared`, async ({ params }) => {
+    const denied = unauthenticated();
+    if (denied) return denied;
+    await think();
+
+    const roadmapId = String(params.roadmapId);
+
+    // The mock's one account owns MOCK_ROADMAPS and can preview them here once
+    // published. MOCK_SHARED_ROADMAP stands in for someone else's material —
+    // pre-published, since there is no second account in this browser to have
+    // authored and published it.
+    if (roadmapId === MOCK_SHARED_ROADMAP.id) {
+      const body: SharedRoadmapDetail = {
+        id: MOCK_SHARED_ROADMAP.id,
+        title: MOCK_SHARED_ROADMAP.title,
+        goal: MOCK_SHARED_ROADMAP.goal,
+        published_at: MOCK_SHARED_ROADMAP.updated_at,
+        owned: false,
+        // A GET must not create rows: only reflect an Enrollment that already
+        // exists, same rule as everywhere else in this contract.
+        enrollment: db().enrollments[roadmapId] ?? null,
+        milestones: milestoneListItems(MOCK_SHARED_ROADMAP),
+      };
+      return HttpResponse.json(body);
+    }
+
+    const roadmap = liveRoadmap(roadmapId);
+    const published = roadmap ? latestPublished(roadmapId) : undefined;
+    if (!roadmap || !published) {
+      return fail(404, "not_found", "This Roadmap has never been published.");
+    }
+
+    const body: SharedRoadmapDetail = {
+      id: roadmap.id,
+      title: published.title,
+      goal: published.goal,
+      published_at: published.published_at,
+      owned: true,
+      enrollment: db().enrollments[roadmapId] ?? null,
+      milestones: milestoneListItems(roadmap),
+    };
+    return HttpResponse.json(body);
+  }),
+
+  http.post(`${BASE}/roadmaps/:roadmapId/enroll`, async ({ params }) => {
+    const denied = unauthenticated();
+    if (denied) return denied;
+    await think();
+
+    const roadmapId = String(params.roadmapId);
+    if (isOwned(roadmapId)) {
+      return fail(409, "conflict", "You already own this Roadmap.");
+    }
+    if (roadmapId !== MOCK_SHARED_ROADMAP.id) {
+      return fail(404, "not_found", "This Roadmap has never been published.");
+    }
+
+    return HttpResponse.json(pinnedEnrollmentFor(roadmapId), { status: 201 });
   }),
 
   /* ------------------------------------------------------- demo-only ---

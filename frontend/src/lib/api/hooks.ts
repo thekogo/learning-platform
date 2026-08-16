@@ -17,11 +17,14 @@ import type {
   MilestoneDetail,
   MilestoneProgress,
   MilestoneProgressInput,
+  Enrollment,
   PasswordResetInput,
   PasswordResetResult,
+  PublishedVersion,
   Quiz,
   RoadmapDetail,
   RoadmapListResponse,
+  SharedRoadmapDetail,
   SignupResult,
   SubmitAttemptInput,
   Uuid,
@@ -292,6 +295,53 @@ export function useResetEnrollment(roadmapId: Uuid) {
     mutationFn: () => api.resetEnrollment(roadmapId),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.roadmap(roadmapId) });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.roadmaps() });
+    },
+  });
+}
+
+/* ---------------------------------------------------------------- sharing */
+
+/** Freezes the current Draft into a new Published Version. Owner only. */
+export function usePublishRoadmap(roadmapId: Uuid) {
+  const queryClient = useQueryClient();
+
+  return useMutation<PublishedVersion, Error, void>({
+    mutationFn: () => api.publishRoadmap(roadmapId),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.roadmap(roadmapId) });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.sharedRoadmap(roadmapId) });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.roadmaps() });
+    },
+  });
+}
+
+/**
+ * The latest Published Version of a Roadmap — what a share link resolves to.
+ * Works for the owner (previewing) and for anyone else (deciding whether to
+ * enroll, or already pinned). 404 means never published.
+ */
+export function useSharedRoadmap(roadmapId: Uuid) {
+  return useQuery<SharedRoadmapDetail>({
+    queryKey: queryKeys.sharedRoadmap(roadmapId),
+    queryFn: ({ signal }) => api.getSharedRoadmap(roadmapId, signal),
+    enabled: Boolean(roadmapId),
+    retry: false,
+  });
+}
+
+/** Pins to the latest Published Version. Non-owner only; sticky. */
+export function useEnrollInShared(roadmapId: Uuid) {
+  const queryClient = useQueryClient();
+
+  return useMutation<Enrollment, Error, void>({
+    mutationFn: () => api.enrollInShared(roadmapId),
+    onSuccess: (enrollment) => {
+      queryClient.setQueryData<SharedRoadmapDetail>(
+        queryKeys.sharedRoadmap(roadmapId),
+        (previous) => (previous ? { ...previous, enrollment } : previous),
+      );
+      // Now that they are pinned, it belongs on their own Roadmap list too.
       void queryClient.invalidateQueries({ queryKey: queryKeys.roadmaps() });
     },
   });

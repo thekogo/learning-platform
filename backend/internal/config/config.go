@@ -27,8 +27,12 @@
 //	SESSION_COOKIE_SAMESITE    "lax" (default) or "none". Lax requires the
 //	                           frontend and the API to share one registrable
 //	                           domain. "none" lifts that and makes the session a
-//	                           third-party cookie, which Safari blocks and Chrome
-//	                           is phasing out; it forces Secure on.
+//	                           third-party cookie; it forces Secure and
+//	                           Partitioned (CHIPS) on, the latter because Chrome
+//	                           blocks unpartitioned third-party cookies outright.
+//	                           Safari before 18.4 blocks them either way, so
+//	                           "none" is a way to get a split-origin deployment
+//	                           working, not a place to leave it.
 //	SESSION_TTL                How long a browser session lives (default 720h).
 //	SESSION_REFRESH_LEEWAY     How close to provider_expires_at the middleware
 //	                           refreshes the provider tokens (default 2m).

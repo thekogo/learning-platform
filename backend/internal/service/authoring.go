@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/thekogo/learning-platform/backend/internal/apierr"
 	"github.com/thekogo/learning-platform/backend/internal/domain"
@@ -22,6 +23,7 @@ const (
 	ToolUpdateQuiz        = "update_quiz"
 	ToolGetProgress       = "get_progress"
 	ToolGetAttemptDetail  = "get_attempt_detail"
+	ToolPublishRoadmap    = "publish_roadmap"
 )
 
 // ---------------------------------------------------------------- results
@@ -37,6 +39,11 @@ type RoadmapWritten struct {
 	// this call as a retry of a recent, identically titled write and returned
 	// the existing Roadmap instead of creating a second one.
 	Deduplicated bool `json:"deduplicated,omitempty"`
+	// Forked is true when this call landed on a brand-new Fork rather than the
+	// Roadmap the Agent named: it was pinned to a shared Roadmap it does not
+	// own, and editing one of those always forks first. RoadmapID above is the
+	// Fork's id — use it, not the one just sent, for every call after this one.
+	Forked bool `json:"forked,omitempty"`
 	// Replayed is true when a stored response was returned for a repeated
 	// client_request_id. Set outside the transaction, so it is not stored.
 	Replayed bool `json:"replayed,omitempty"`
@@ -52,7 +59,9 @@ type MilestoneWritten struct {
 	HasQuiz        bool   `json:"has_quiz"`
 	MilestoneCount int    `json:"milestone_count"`
 	Deduplicated   bool   `json:"deduplicated,omitempty"`
-	Replayed       bool   `json:"replayed,omitempty"`
+	// See RoadmapWritten.Forked — same meaning, same obligation on the caller.
+	Forked   bool `json:"forked,omitempty"`
+	Replayed bool `json:"replayed,omitempty"`
 }
 
 // MilestoneDeleted is what delete_milestone answers with.
@@ -60,6 +69,7 @@ type MilestoneDeleted struct {
 	RoadmapID      string `json:"roadmap_id"`
 	MilestoneID    string `json:"milestone_id"`
 	MilestoneCount int    `json:"milestone_count"`
+	Forked         bool   `json:"forked,omitempty"`
 	Replayed       bool   `json:"replayed,omitempty"`
 }
 
@@ -67,6 +77,7 @@ type MilestoneDeleted struct {
 type MilestonesReordered struct {
 	RoadmapID    string   `json:"roadmap_id"`
 	MilestoneIDs []string `json:"milestone_ids"`
+	Forked       bool     `json:"forked,omitempty"`
 	Replayed     bool     `json:"replayed,omitempty"`
 }
 
@@ -77,12 +88,25 @@ type QuizWritten struct {
 	MilestoneID   string `json:"milestone_id"`
 	QuizID        string `json:"quiz_id"`
 	QuestionCount int    `json:"question_count"`
+	Forked        bool   `json:"forked,omitempty"`
 	Replayed      bool   `json:"replayed,omitempty"`
+}
+
+// PublishedVersionWritten is what publish_roadmap answers with.
+type PublishedVersionWritten struct {
+	RoadmapID          string    `json:"roadmap_id"`
+	PublishedVersionID string    `json:"published_version_id"`
+	Title              string    `json:"title"`
+	Goal               string    `json:"goal"`
+	MilestoneCount     int       `json:"milestone_count"`
+	PublishedAt        time.Time `json:"published_at"`
+	Replayed           bool      `json:"replayed,omitempty"`
 }
 
 // ---------------------------------------------------------------- create
 
-// CreateRoadmap writes a whole Roadmap in one atomic call.
+// CreateRoadmap writes a whole Roadmap in one atomic call. Always fresh: there
+// is nothing to fork, since the Agent holds no existing pin yet.
 func (s *Service) CreateRoadmap(ctx context.Context, learnerID, clientRequestID string, in domain.RoadmapInput) (RoadmapWritten, error) {
 	if r := domain.ValidateRoadmap(in); r != nil {
 		return RoadmapWritten{}, s.reject(ctx, learnerID, ToolCreateRoadmap, r)
@@ -127,6 +151,10 @@ func (s *Service) CreateRoadmap(ctx context.Context, learnerID, clientRequestID 
 }
 
 // UpdateRoadmap changes a Roadmap's title and goal. Nil leaves a field alone.
+//
+// If roadmapID is one the Agent does not own but the Learner is pinned to via
+// sharing, this transparently creates a Fork and applies the change there
+// instead — see LockOrFork and RoadmapWritten.Forked.
 func (s *Service) UpdateRoadmap(ctx context.Context, learnerID, clientRequestID, roadmapID string, title, goal *string) (RoadmapWritten, error) {
 	if title != nil && *title == "" {
 		return RoadmapWritten{}, s.reject(ctx, learnerID, ToolUpdateRoadmap, &domain.Rejection{
@@ -138,18 +166,19 @@ func (s *Service) UpdateRoadmap(ctx context.Context, learnerID, clientRequestID,
 
 	out, replayed, err := writeThrough(ctx, s, learnerID, clientRequestID, ToolUpdateRoadmap,
 		func(ctx context.Context, tx *store.Store) (RoadmapWritten, error) {
-			roadmap, err := tx.LockRoadmap(ctx, learnerID, roadmapID)
+			roadmap, forked, err := tx.LockOrFork(ctx, learnerID, roadmapID)
 			if err != nil {
 				return RoadmapWritten{}, notFound(err, roadmapMissing(roadmapID))
 			}
-			if err := tx.UpdateRoadmap(ctx, roadmapID, title, goal); err != nil {
-				return RoadmapWritten{}, notFound(err, roadmapMissing(roadmapID))
+			id := roadmap.ID
+			if err := tx.UpdateRoadmap(ctx, id, title, goal); err != nil {
+				return RoadmapWritten{}, notFound(err, roadmapMissing(id))
 			}
-			count, err := tx.CountMilestones(ctx, roadmapID)
+			count, err := tx.CountMilestones(ctx, id)
 			if err != nil {
 				return RoadmapWritten{}, err
 			}
-			result := RoadmapWritten{RoadmapID: roadmapID, Title: roadmap.Title, Goal: roadmap.Goal, MilestoneCount: count}
+			result := RoadmapWritten{RoadmapID: id, Title: roadmap.Title, Goal: roadmap.Goal, MilestoneCount: count, Forked: forked}
 			if title != nil {
 				result.Title = *title
 			}
@@ -168,7 +197,8 @@ func (s *Service) UpdateRoadmap(ctx context.Context, learnerID, clientRequestID,
 // ---------------------------------------------------------------- milestones
 
 // AddMilestone appends or inserts one Milestone. position is 1-based; nil
-// appends.
+// appends. Forks first if roadmapID is a shared Roadmap the Agent does not
+// own — see UpdateRoadmap's note on LockOrFork.
 func (s *Service) AddMilestone(ctx context.Context, learnerID, clientRequestID, roadmapID string, position *int, in domain.MilestoneInput) (MilestoneWritten, error) {
 	if r := domain.ValidateMilestone(positionOrZero(position), in); r != nil {
 		return MilestoneWritten{}, s.reject(ctx, learnerID, ToolAddMilestone, r)
@@ -176,28 +206,30 @@ func (s *Service) AddMilestone(ctx context.Context, learnerID, clientRequestID, 
 
 	out, replayed, err := writeThrough(ctx, s, learnerID, clientRequestID, ToolAddMilestone,
 		func(ctx context.Context, tx *store.Store) (MilestoneWritten, error) {
-			if _, err := tx.LockRoadmap(ctx, learnerID, roadmapID); err != nil {
+			roadmap, forked, err := tx.LockOrFork(ctx, learnerID, roadmapID)
+			if err != nil {
 				return MilestoneWritten{}, notFound(err, roadmapMissing(roadmapID))
 			}
-			if existingID, found, err := tx.FindRecentMilestoneByTitle(ctx, roadmapID, in.Title, s.duplicateWindow); err != nil {
+			id := roadmap.ID
+			if existingID, found, err := tx.FindRecentMilestoneByTitle(ctx, id, in.Title, s.duplicateWindow); err != nil {
 				return MilestoneWritten{}, err
 			} else if found {
-				m, err := tx.GetMilestone(ctx, roadmapID, existingID)
+				m, err := tx.GetMilestone(ctx, id, existingID)
 				if err != nil {
 					return MilestoneWritten{}, err
 				}
-				count, err := tx.CountMilestones(ctx, roadmapID)
+				count, err := tx.CountMilestones(ctx, id)
 				if err != nil {
 					return MilestoneWritten{}, err
 				}
 				return MilestoneWritten{
-					RoadmapID: roadmapID, MilestoneID: m.ID, Ordinal: m.Ordinal, Title: m.Title,
+					RoadmapID: id, MilestoneID: m.ID, Ordinal: m.Ordinal, Title: m.Title,
 					ReferenceCount: m.ReferenceCount, HasQuiz: m.HasQuiz,
-					MilestoneCount: count, Deduplicated: true,
+					MilestoneCount: count, Deduplicated: true, Forked: forked,
 				}, nil
 			}
 
-			count, err := tx.CountMilestones(ctx, roadmapID)
+			count, err := tx.CountMilestones(ctx, id)
 			if err != nil {
 				return MilestoneWritten{}, err
 			}
@@ -214,20 +246,20 @@ func (s *Service) AddMilestone(ctx context.Context, learnerID, clientRequestID, 
 				if at > count+1 {
 					at = count + 1
 				}
-				milestoneID, err = tx.InsertMilestoneAt(ctx, roadmapID, at, in)
+				milestoneID, err = tx.InsertMilestoneAt(ctx, id, at, in)
 			} else {
-				milestoneID, err = tx.AppendMilestone(ctx, roadmapID, in)
+				milestoneID, err = tx.AppendMilestone(ctx, id, in)
 			}
 			if err != nil {
 				return MilestoneWritten{}, err
 			}
-			m, err := tx.GetMilestone(ctx, roadmapID, milestoneID)
+			m, err := tx.GetMilestone(ctx, id, milestoneID)
 			if err != nil {
 				return MilestoneWritten{}, err
 			}
 			return MilestoneWritten{
-				RoadmapID: roadmapID, MilestoneID: m.ID, Ordinal: m.Ordinal, Title: m.Title,
-				ReferenceCount: m.ReferenceCount, HasQuiz: m.HasQuiz, MilestoneCount: count + 1,
+				RoadmapID: id, MilestoneID: m.ID, Ordinal: m.Ordinal, Title: m.Title,
+				ReferenceCount: m.ReferenceCount, HasQuiz: m.HasQuiz, MilestoneCount: count + 1, Forked: forked,
 			}, nil
 		})
 	if err != nil {
@@ -239,7 +271,11 @@ func (s *Service) AddMilestone(ctx context.Context, learnerID, clientRequestID, 
 
 // UpdateMilestone revises one Milestone. Every argument is optional; a nil
 // pointer leaves that part alone, so fixing a title does not cost 20 KB of
-// resent body.
+// resent body. Forks first if roadmapID is a shared Roadmap the Agent does
+// not own — see UpdateRoadmap's note on LockOrFork. milestoneID must name a
+// Milestone of the *original*: it is matched by position, since the Fork's
+// Milestones are freshly minted rows with new ids copied from the same
+// Published snapshot the Agent was just reading.
 func (s *Service) UpdateMilestone(ctx context.Context, learnerID, clientRequestID, roadmapID, milestoneID string, title, body *string, references []domain.ReferenceInput, referencesGiven bool) (MilestoneWritten, error) {
 	if title != nil && *title == "" {
 		return MilestoneWritten{}, s.reject(ctx, learnerID, ToolUpdateMilestone, &domain.Rejection{
@@ -265,31 +301,44 @@ func (s *Service) UpdateMilestone(ctx context.Context, learnerID, clientRequestI
 
 	out, replayed, err := writeThrough(ctx, s, learnerID, clientRequestID, ToolUpdateMilestone,
 		func(ctx context.Context, tx *store.Store) (MilestoneWritten, error) {
-			if _, err := tx.LockRoadmap(ctx, learnerID, roadmapID); err != nil {
+			roadmap, forked, err := tx.LockOrFork(ctx, learnerID, roadmapID)
+			if err != nil {
 				return MilestoneWritten{}, notFound(err, roadmapMissing(roadmapID))
 			}
-			if err := tx.MilestoneBelongsTo(ctx, roadmapID, milestoneID); err != nil {
+			id := roadmap.ID
+			resolvedMilestoneID := milestoneID
+			if forked {
+				// milestoneID names a Milestone of the original, pinned
+				// Roadmap; the Fork's Milestones are new rows. Match by
+				// ordinal — LockOrFork copies Milestones in the same order
+				// the Agent was just reading them in.
+				resolvedMilestoneID, err = tx.MilestoneIDAtSameOrdinal(ctx, milestoneID, id)
+				if err != nil {
+					return MilestoneWritten{}, notFound(err, milestoneMissing(milestoneID, roadmapID))
+				}
+			}
+			if err := tx.MilestoneBelongsTo(ctx, id, resolvedMilestoneID); err != nil {
 				return MilestoneWritten{}, notFound(err, milestoneMissing(milestoneID, roadmapID))
 			}
-			if err := tx.UpdateMilestoneFields(ctx, milestoneID, title, body); err != nil {
+			if err := tx.UpdateMilestoneFields(ctx, resolvedMilestoneID, title, body); err != nil {
 				return MilestoneWritten{}, notFound(err, milestoneMissing(milestoneID, roadmapID))
 			}
 			if referencesGiven {
-				if err := tx.ReplaceReferences(ctx, milestoneID, references); err != nil {
+				if err := tx.ReplaceReferences(ctx, resolvedMilestoneID, references); err != nil {
 					return MilestoneWritten{}, err
 				}
 			}
-			m, err := tx.GetMilestone(ctx, roadmapID, milestoneID)
+			m, err := tx.GetMilestone(ctx, id, resolvedMilestoneID)
 			if err != nil {
 				return MilestoneWritten{}, err
 			}
-			count, err := tx.CountMilestones(ctx, roadmapID)
+			count, err := tx.CountMilestones(ctx, id)
 			if err != nil {
 				return MilestoneWritten{}, err
 			}
 			return MilestoneWritten{
-				RoadmapID: roadmapID, MilestoneID: m.ID, Ordinal: m.Ordinal, Title: m.Title,
-				ReferenceCount: m.ReferenceCount, HasQuiz: m.HasQuiz, MilestoneCount: count,
+				RoadmapID: id, MilestoneID: m.ID, Ordinal: m.Ordinal, Title: m.Title,
+				ReferenceCount: m.ReferenceCount, HasQuiz: m.HasQuiz, MilestoneCount: count, Forked: forked,
 			}, nil
 		})
 	if err != nil {
@@ -300,30 +349,41 @@ func (s *Service) UpdateMilestone(ctx context.Context, learnerID, clientRequestI
 }
 
 // DeleteMilestone removes one Milestone and closes the gap in the suggested
-// order. Attempts at its Quiz survive.
+// order. Attempts at its Quiz survive. Forks first if roadmapID is a shared
+// Roadmap the Agent does not own — see UpdateMilestone's note on matching a
+// Milestone id across a Fork.
 func (s *Service) DeleteMilestone(ctx context.Context, learnerID, clientRequestID, roadmapID, milestoneID string) (MilestoneDeleted, error) {
 	out, replayed, err := writeThrough(ctx, s, learnerID, clientRequestID, ToolDeleteMilestone,
 		func(ctx context.Context, tx *store.Store) (MilestoneDeleted, error) {
-			if _, err := tx.LockRoadmap(ctx, learnerID, roadmapID); err != nil {
+			roadmap, forked, err := tx.LockOrFork(ctx, learnerID, roadmapID)
+			if err != nil {
 				return MilestoneDeleted{}, notFound(err, roadmapMissing(roadmapID))
+			}
+			id := roadmap.ID
+			resolvedMilestoneID := milestoneID
+			if forked {
+				resolvedMilestoneID, err = tx.MilestoneIDAtSameOrdinal(ctx, milestoneID, id)
+				if err != nil {
+					return MilestoneDeleted{}, notFound(err, milestoneMissing(milestoneID, roadmapID))
+				}
 			}
 			// Membership first, so that deleting a Milestone that is not part
 			// of this Roadmap says so rather than complaining about a count.
-			if err := tx.MilestoneBelongsTo(ctx, roadmapID, milestoneID); err != nil {
+			if err := tx.MilestoneBelongsTo(ctx, id, resolvedMilestoneID); err != nil {
 				return MilestoneDeleted{}, notFound(err, milestoneMissing(milestoneID, roadmapID))
 			}
-			count, err := tx.CountMilestones(ctx, roadmapID)
+			count, err := tx.CountMilestones(ctx, id)
 			if err != nil {
 				return MilestoneDeleted{}, err
 			}
 			if r := domain.ValidateMilestoneCountWhileEditing(count - 1); r != nil {
-				r.Detail["roadmap_id"] = roadmapID
+				r.Detail["roadmap_id"] = id
 				return MilestoneDeleted{}, s.reject(ctx, learnerID, ToolDeleteMilestone, r)
 			}
-			if err := tx.DeleteMilestone(ctx, roadmapID, milestoneID); err != nil {
+			if err := tx.DeleteMilestone(ctx, id, resolvedMilestoneID); err != nil {
 				return MilestoneDeleted{}, notFound(err, milestoneMissing(milestoneID, roadmapID))
 			}
-			return MilestoneDeleted{RoadmapID: roadmapID, MilestoneID: milestoneID, MilestoneCount: count - 1}, nil
+			return MilestoneDeleted{RoadmapID: id, MilestoneID: resolvedMilestoneID, MilestoneCount: count - 1, Forked: forked}, nil
 		})
 	if err != nil {
 		return MilestoneDeleted{}, err
@@ -332,25 +392,42 @@ func (s *Service) DeleteMilestone(ctx context.Context, learnerID, clientRequestI
 	return out, nil
 }
 
-// ReorderMilestones assigns new ordinals in a single transaction.
+// ReorderMilestones assigns new ordinals in a single transaction. Forks first
+// if roadmapID is a shared Roadmap the Agent does not own; when it does,
+// orderedIDs must still name the *original* Roadmap's Milestones — they are
+// matched onto the Fork's by ordinal the same way UpdateMilestone does.
 func (s *Service) ReorderMilestones(ctx context.Context, learnerID, clientRequestID, roadmapID string, orderedIDs []string) (MilestonesReordered, error) {
 	out, replayed, err := writeThrough(ctx, s, learnerID, clientRequestID, ToolReorderMilestones,
 		func(ctx context.Context, tx *store.Store) (MilestonesReordered, error) {
-			if _, err := tx.LockRoadmap(ctx, learnerID, roadmapID); err != nil {
+			roadmap, forked, err := tx.LockOrFork(ctx, learnerID, roadmapID)
+			if err != nil {
 				return MilestonesReordered{}, notFound(err, roadmapMissing(roadmapID))
 			}
-			existing, err := tx.MilestoneIDsInOrder(ctx, roadmapID)
+			id := roadmap.ID
+
+			resolvedIDs := orderedIDs
+			if forked {
+				resolvedIDs = make([]string, len(orderedIDs))
+				for i, originalID := range orderedIDs {
+					resolvedIDs[i], err = tx.MilestoneIDAtSameOrdinal(ctx, originalID, id)
+					if err != nil {
+						return MilestonesReordered{}, notFound(err, milestoneMissing(originalID, roadmapID))
+					}
+				}
+			}
+
+			existing, err := tx.MilestoneIDsInOrder(ctx, id)
 			if err != nil {
 				return MilestonesReordered{}, err
 			}
-			if r := domain.ValidateOrdinalSet(existing, orderedIDs); r != nil {
-				r.Detail["roadmap_id"] = roadmapID
+			if r := domain.ValidateOrdinalSet(existing, resolvedIDs); r != nil {
+				r.Detail["roadmap_id"] = id
 				return MilestonesReordered{}, s.reject(ctx, learnerID, ToolReorderMilestones, r)
 			}
-			if err := tx.ReorderMilestones(ctx, roadmapID, orderedIDs); err != nil {
-				return MilestonesReordered{}, notFound(err, roadmapMissing(roadmapID))
+			if err := tx.ReorderMilestones(ctx, id, resolvedIDs); err != nil {
+				return MilestonesReordered{}, notFound(err, roadmapMissing(id))
 			}
-			return MilestonesReordered{RoadmapID: roadmapID, MilestoneIDs: orderedIDs}, nil
+			return MilestonesReordered{RoadmapID: id, MilestoneIDs: resolvedIDs, Forked: forked}, nil
 		})
 	if err != nil {
 		return MilestonesReordered{}, err
@@ -371,6 +448,9 @@ func (s *Service) UpdateQuiz(ctx context.Context, learnerID, clientRequestID, ro
 	return s.writeQuiz(ctx, learnerID, clientRequestID, roadmapID, milestoneID, in, ToolUpdateQuiz)
 }
 
+// writeQuiz backs both AttachQuiz and UpdateQuiz. Forks first if roadmapID is
+// a shared Roadmap the Agent does not own — see UpdateMilestone's note on
+// matching a Milestone id across a Fork.
 func (s *Service) writeQuiz(ctx context.Context, learnerID, clientRequestID, roadmapID, milestoneID string, in domain.QuizInput, tool string) (QuizWritten, error) {
 	if r := domain.ValidateQuiz("This Milestone", in); r != nil {
 		r.Detail["milestone_id"] = milestoneID
@@ -379,13 +459,22 @@ func (s *Service) writeQuiz(ctx context.Context, learnerID, clientRequestID, roa
 
 	out, replayed, err := writeThrough(ctx, s, learnerID, clientRequestID, tool,
 		func(ctx context.Context, tx *store.Store) (QuizWritten, error) {
-			if _, err := tx.LockRoadmap(ctx, learnerID, roadmapID); err != nil {
+			roadmap, forked, err := tx.LockOrFork(ctx, learnerID, roadmapID)
+			if err != nil {
 				return QuizWritten{}, notFound(err, roadmapMissing(roadmapID))
 			}
-			if err := tx.MilestoneBelongsTo(ctx, roadmapID, milestoneID); err != nil {
+			id := roadmap.ID
+			resolvedMilestoneID := milestoneID
+			if forked {
+				resolvedMilestoneID, err = tx.MilestoneIDAtSameOrdinal(ctx, milestoneID, id)
+				if err != nil {
+					return QuizWritten{}, notFound(err, milestoneMissing(milestoneID, roadmapID))
+				}
+			}
+			if err := tx.MilestoneBelongsTo(ctx, id, resolvedMilestoneID); err != nil {
 				return QuizWritten{}, notFound(err, milestoneMissing(milestoneID, roadmapID))
 			}
-			exists, err := tx.QuizExists(ctx, milestoneID)
+			exists, err := tx.QuizExists(ctx, resolvedMilestoneID)
 			if err != nil {
 				return QuizWritten{}, err
 			}
@@ -397,17 +486,49 @@ func (s *Service) writeQuiz(ctx context.Context, learnerID, clientRequestID, roa
 				return QuizWritten{}, apierr.NotFound(fmt.Sprintf(
 					"Milestone %s has no Quiz to update. Call attach_quiz to give it one.", milestoneID))
 			}
-			quizID, err := tx.ReplaceQuiz(ctx, milestoneID, in)
+			quizID, err := tx.ReplaceQuiz(ctx, resolvedMilestoneID, in)
 			if err != nil {
 				return QuizWritten{}, err
 			}
 			return QuizWritten{
-				RoadmapID: roadmapID, MilestoneID: milestoneID, QuizID: quizID,
-				QuestionCount: len(in.Questions),
+				RoadmapID: id, MilestoneID: resolvedMilestoneID, QuizID: quizID,
+				QuestionCount: len(in.Questions), Forked: forked,
 			}, nil
 		})
 	if err != nil {
 		return QuizWritten{}, err
+	}
+	out.Replayed = replayed
+	return out, nil
+}
+
+// ---------------------------------------------------------------- publishing
+
+// PublishRoadmap freezes the owner's current Draft into a new Published
+// Version. Owner only: unlike every other authoring tool this never forks —
+// there is no sense in which sharing your own Fork's content "forks" it
+// again, and a non-owner has nothing here to lock in the first place.
+func (s *Service) PublishRoadmap(ctx context.Context, learnerID, clientRequestID, roadmapID string) (PublishedVersionWritten, error) {
+	out, replayed, err := writeThrough(ctx, s, learnerID, clientRequestID, ToolPublishRoadmap,
+		func(ctx context.Context, tx *store.Store) (PublishedVersionWritten, error) {
+			if _, err := tx.LockRoadmap(ctx, learnerID, roadmapID); err != nil {
+				return PublishedVersionWritten{}, notFound(err, roadmapMissing(roadmapID))
+			}
+			pv, err := tx.PublishRoadmap(ctx, roadmapID)
+			if err != nil {
+				return PublishedVersionWritten{}, err
+			}
+			milestones, err := tx.ListPublishedMilestones(ctx, pv.ID)
+			if err != nil {
+				return PublishedVersionWritten{}, err
+			}
+			return PublishedVersionWritten{
+				RoadmapID: pv.RoadmapID, PublishedVersionID: pv.ID, Title: pv.Title, Goal: pv.Goal,
+				MilestoneCount: len(milestones), PublishedAt: pv.PublishedAt,
+			}, nil
+		})
+	if err != nil {
+		return PublishedVersionWritten{}, err
 	}
 	out.Replayed = replayed
 	return out, nil
@@ -423,7 +544,7 @@ func positionOrZero(p *int) int {
 }
 
 func roadmapMissing(roadmapID string) string {
-	return fmt.Sprintf("No Roadmap %s belongs to this Learner. Call list_roadmaps to see the Roadmaps you can edit; a deleted Roadmap is no longer editable.", roadmapID)
+	return fmt.Sprintf("No Roadmap %s belongs to this Learner, and none they are enrolled in via sharing is either. Call list_roadmaps to see the Roadmaps you can edit; a deleted Roadmap is no longer editable.", roadmapID)
 }
 
 func milestoneMissing(milestoneID, roadmapID string) string {

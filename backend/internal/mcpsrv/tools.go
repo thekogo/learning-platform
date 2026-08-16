@@ -67,6 +67,11 @@ type quizInput struct {
 	Quiz            domain.QuizInput `json:"quiz" jsonschema:"The Quiz: at least 3 questions with fixed answers."`
 }
 
+type publishRoadmapInput struct {
+	ClientRequestID string `json:"client_request_id,omitempty" jsonschema:"An id you generate for this write. Retry with the same value after a timeout and the original response is returned instead of writing twice."`
+	RoadmapID       string `json:"roadmap_id" jsonschema:"Id of the Roadmap to publish. Must be one you own."`
+}
+
 type attemptDetailInput struct {
 	RoadmapID   string `json:"roadmap_id" jsonschema:"Id of the Roadmap the Milestone belongs to."`
 	MilestoneID string `json:"milestone_id" jsonschema:"Id of the Milestone whose Attempts you want."`
@@ -173,6 +178,15 @@ func (s *Server) addTools(srv *mcp.Server, learnerID string) {
 		Description: descUpdateQuiz,
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in quizInput) (*mcp.CallToolResult, service.QuizWritten, error) {
 		out, err := s.svc.UpdateQuiz(ctx, learnerID, in.ClientRequestID, in.RoadmapID, in.MilestoneID, in.Quiz)
+		return nil, out, toolError(err)
+	})
+
+	mcp.AddTool(srv, &mcp.Tool{
+		Name:        service.ToolPublishRoadmap,
+		Title:       "Publish a Roadmap",
+		Description: descPublishRoadmap,
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in publishRoadmapInput) (*mcp.CallToolResult, service.PublishedVersionWritten, error) {
+		out, err := s.svc.PublishRoadmap(ctx, learnerID, in.ClientRequestID, in.RoadmapID)
 		return nil, out, toolError(err)
 	})
 

@@ -16,4 +16,5 @@ export const queryKeys = {
     ["roadmaps", roadmapId, "milestones", milestoneId, "attempts"] as const,
   attempt: (roadmapId: Uuid, milestoneId: Uuid, attemptId: Uuid) =>
     ["roadmaps", roadmapId, "milestones", milestoneId, "attempts", attemptId] as const,
+  sharedRoadmap: (roadmapId: Uuid) => ["roadmaps", roadmapId, "shared"] as const,
 };

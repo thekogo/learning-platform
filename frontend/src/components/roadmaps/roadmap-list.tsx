@@ -126,21 +126,28 @@ function RoadmapCard({ roadmap }: { roadmap: RoadmapSummary }) {
   const done = roadmap.completed_count;
   const total = roadmap.milestone_count;
   const complete = total > 0 && done === total;
+  // A pinned Roadmap has no live Draft to read at /roadmaps/{id} — /shared
+  // resolves the Published Version it is pinned to, same as the link that
+  // brought this Learner to it in the first place.
+  const href = roadmap.owned ? routes.roadmap(roadmap.id) : routes.shared(roadmap.id);
 
   return (
     <Card as="li" className="transition-colors hover:border-accent/40">
-      <Link href={routes.roadmap(roadmap.id)} className="block p-5 sm:p-6">
+      <Link href={href} className="block p-5 sm:p-6">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <h2 className="text-lg font-semibold tracking-tight text-balance">{roadmap.title}</h2>
-          {complete ? (
-            <Badge tone="success">All Milestones done</Badge>
-          ) : roadmap.in_progress_count > 0 ? (
-            <Badge tone="accent">In progress</Badge>
-          ) : done > 0 ? (
-            <Badge>Started</Badge>
-          ) : (
-            <Badge>Not started</Badge>
-          )}
+          <div className="flex flex-wrap items-center gap-2">
+            {roadmap.owned ? null : <Badge tone="accent">Shared</Badge>}
+            {complete ? (
+              <Badge tone="success">All Milestones done</Badge>
+            ) : roadmap.in_progress_count > 0 ? (
+              <Badge tone="accent">In progress</Badge>
+            ) : done > 0 ? (
+              <Badge>Started</Badge>
+            ) : (
+              <Badge>Not started</Badge>
+            )}
+          </div>
         </div>
 
         {roadmap.goal ? (

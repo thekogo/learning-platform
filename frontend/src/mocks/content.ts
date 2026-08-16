@@ -837,6 +837,121 @@ export const MOCK_ROADMAPS: MockRoadmap[] = [
   },
 ];
 
+/* ------------------------------------------------------ a shared roadmap */
+
+/**
+ * Stands in for a Roadmap authored and published by someone else's Agent.
+ *
+ * The mock has exactly one account, so there is no second Learner to actually
+ * author and publish this — it exists pre-published, reachable by its id at
+ * `/shared?roadmap=…` regardless of sign-in or `content_authored` state,
+ * which is what lets the sharing flow (view, enroll, study) be demoed without
+ * a second browser.
+ */
+export const MOCK_SHARED_ROADMAP: MockRoadmap = {
+  id: "1b7c9d20-0003-4b00-9000-000000000003",
+  title: "Reading a Kubernetes Deployment manifest",
+  goal: "Look at any Deployment YAML and know what each field actually controls.",
+  created_at: "2026-08-05T10:00:00Z",
+  updated_at: "2026-08-12T16:30:00Z",
+  milestones: [
+    {
+      id: "9a1f0e10-0003-4a00-8000-000000000001",
+      ordinal: 1,
+      title: "Deployment, ReplicaSet, Pod",
+      body: `A Deployment does not run your Pods directly. It owns a **ReplicaSet**, and the
+ReplicaSet owns the Pods. Three layers, each responsible for one thing:
+
+- **Pod** — one or more containers that always schedule together.
+- **ReplicaSet** — keeps exactly \`replicas\` Pods matching a label selector alive.
+- **Deployment** — manages a *history* of ReplicaSets, which is what makes rollouts
+  and rollbacks possible: an old ReplicaSet is scaled to zero rather than deleted.
+
+\`\`\`yaml
+apiVersion: apps/v1
+kind: Deployment
+spec:
+  replicas: 3
+  selector:
+    matchLabels: { app: api }
+  template:
+    metadata:
+      labels: { app: api }
+    spec:
+      containers:
+        - name: api
+          image: registry.example.com/api:1.4.2
+\`\`\`
+
+\`selector\` and \`template.metadata.labels\` must match — that is the whole mechanism
+that lets the ReplicaSet find its own Pods.`,
+      references: [
+        ref(
+          "r-0201",
+          1,
+          "https://kubernetes.io/docs/concepts/workloads/controllers/deployment/",
+          "Kubernetes Documentation — Deployments",
+        ),
+      ],
+      quiz: {
+        quiz_id: "q-0201",
+        questions: [
+          {
+            id: "qq-0201-1",
+            ordinal: 1,
+            question_type: "multiple_choice",
+            prompt: "What does a Deployment manage directly?",
+            explanation:
+              "A Deployment owns a history of ReplicaSets, not Pods directly — that history is what makes rollback possible.",
+            choices: [
+              { id: "qcs-1-a", ordinal: 1, body: "Pods", is_correct: false },
+              { id: "qcs-1-b", ordinal: 2, body: "A history of ReplicaSets", is_correct: true },
+              { id: "qcs-1-c", ordinal: 3, body: "Nodes", is_correct: false },
+              { id: "qcs-1-d", ordinal: 4, body: "The container registry", is_correct: false },
+            ],
+          },
+          {
+            id: "qq-0201-2",
+            ordinal: 2,
+            question_type: "short_answer",
+            prompt: "Which two fields must match for a ReplicaSet to find its own Pods?",
+            explanation: "spec.selector and spec.template.metadata.labels.",
+            accepted_answers: ["selector and labels", "selector and template labels"],
+          },
+        ],
+      },
+    },
+    {
+      id: "9a1f0e10-0003-4a00-8000-000000000002",
+      ordinal: 2,
+      title: "Rollouts and readiness",
+      body: `A rollout replaces Pods gradually, controlled by \`strategy.rollingUpdate\`:
+
+\`\`\`yaml
+strategy:
+  rollingUpdate:
+    maxSurge: 1
+    maxUnavailable: 0
+\`\`\`
+
+\`maxUnavailable: 0\` means capacity never drops during a rollout — the new Pod must
+become **ready** before an old one is removed. That "ready" check is a **readiness
+probe**, and skipping one is the single most common cause of a rollout that looks
+successful but serves errors: Kubernetes has no way to know the new Pod is not
+actually up yet.`,
+      references: [
+        ref(
+          "r-0202",
+          1,
+          "https://kubernetes.io/docs/tasks/run-application/rolling-update-deployment/",
+          "Kubernetes Documentation — Rolling Update Deployment",
+        ),
+      ],
+      quiz: null,
+    },
+  ],
+};
+
 export function findRoadmap(roadmapId: string): MockRoadmap | undefined {
   return MOCK_ROADMAPS.find((roadmap) => roadmap.id === roadmapId);
 }
