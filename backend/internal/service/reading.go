@@ -199,7 +199,7 @@ func (s *Service) GetMilestone(ctx context.Context, learnerID, roadmapID, milest
 			return MilestoneDetail{}, err
 		}
 		return newMilestoneDetail(m.ID, roadmap.ID, roadmap.Title, m.Ordinal, m.Title, m.Body,
-			m.HasQuiz, m.References, progress[milestoneID], order), nil
+			m.HasQuiz, m.References, progress[milestoneID], order, m.Revision, true), nil
 	}
 
 	m, err := s.store.GetPublishedMilestone(ctx, access.publishedVersionID, milestoneID)
@@ -223,16 +223,18 @@ func (s *Service) GetMilestone(ctx context.Context, learnerID, roadmapID, milest
 		order[i] = pm.ID
 	}
 	return newMilestoneDetail(m.ID, roadmapID, pv.Title, m.Ordinal, m.Title, m.Body,
-		m.HasQuiz, m.References, progress[milestoneID], order), nil
+		m.HasQuiz, m.References, progress[milestoneID], order, 0, false), nil
 }
 
 func newMilestoneDetail(milestoneID, roadmapID, roadmapTitle string, ordinal int, title, body string,
-	hasQuiz bool, refs []domain.Reference, progress domain.MilestoneProgress, order []string) MilestoneDetail {
+	hasQuiz bool, refs []domain.Reference, progress domain.MilestoneProgress, order []string,
+	revision int, isOwner bool) MilestoneDetail {
 	out := MilestoneDetail{
 		ID: milestoneID, RoadmapID: roadmapID, RoadmapTitle: roadmapTitle,
 		Ordinal: ordinal, Title: title, Body: body, HasQuiz: hasQuiz,
 		References: make([]ReferenceView, 0, len(refs)),
 		Progress:   progressView(progress),
+		Revision:   revision, IsOwner: isOwner,
 	}
 	for _, r := range refs {
 		out.References = append(out.References, ReferenceView{ID: r.ID, Ordinal: r.Ordinal, URL: r.URL, Title: r.Title})

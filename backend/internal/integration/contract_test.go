@@ -127,7 +127,7 @@ func TestResponseBodiesMatchTheContract(t *testing.T) {
 		assertShape(t, "MilestoneDetail", keysOf(t, detail),
 			"id", "roadmap_id", "roadmap_title", "ordinal", "title", "body",
 			"references", "has_quiz", "progress",
-			"previous_milestone_id", "next_milestone_id")
+			"previous_milestone_id", "next_milestone_id", "revision", "is_owner")
 
 		if detail.RoadmapTitle != "Rust ownership" {
 			t.Errorf("roadmap_title = %q", detail.RoadmapTitle)

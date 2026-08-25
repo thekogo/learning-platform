@@ -21,11 +21,13 @@ import type {
   Credentials,
   MarkedAnswer,
   MarkedAttempt,
+  MilestoneEditInput,
   MilestoneListItem,
   MilestoneQuizSummary,
   MilestoneStatus,
   Quiz,
   QuizQuestion,
+  Reference,
   RoadmapSummary,
   SharedRoadmapDetail,
   SubmitAttemptInput,
@@ -35,10 +37,12 @@ import {
   MOCK_ROADMAPS,
   MOCK_SHARED_ROADMAP,
   findRoadmap,
+  type MockMilestone,
   type MockQuestion,
   type MockRoadmap,
 } from "./content";
 import {
+  applyMilestoneEdit,
   attemptsFor,
   createAccount,
   currentLearner,
@@ -48,11 +52,13 @@ import {
   isDeleted,
   isPinned,
   latestPublished,
+  milestoneEditFor,
   mutate,
   pinnedEnrollmentFor,
   progressFor,
   publishRoadmap,
   resetDemo,
+  revisionFor,
   setPasswordAndSignIn,
   setProgress,
   signIn,
@@ -126,16 +132,34 @@ function isOwned(roadmapId: string): boolean {
   return Boolean(liveRoadmap(roadmapId));
 }
 
+/**
+ * A Milestone's `title`/`body`/`references`, with any Editor Mode edit
+ * layered on top of the static fixture — `content.ts` itself is never
+ * mutated, so it stays a stable, reusable fixture across tests.
+ */
+function resolvedMilestone(milestone: MockMilestone): {
+  title: string;
+  body: string;
+  references: Reference[];
+} {
+  const edit = milestoneEditFor(milestone.id);
+  if (!edit) return milestone;
+  return { title: edit.title, body: edit.body, references: edit.references };
+}
+
 function milestoneListItems(roadmap: MockRoadmap): MilestoneListItem[] {
-  return roadmap.milestones.map((milestone) => ({
-    id: milestone.id,
-    ordinal: milestone.ordinal,
-    title: milestone.title,
-    has_quiz: milestone.quiz != null,
-    reference_count: milestone.references.length,
-    progress: progressFor(milestone.id),
-    quiz: milestone.quiz ? quizSummary(roadmap.id, milestone.id) : null,
-  }));
+  return roadmap.milestones.map((milestone) => {
+    const resolved = resolvedMilestone(milestone);
+    return {
+      id: milestone.id,
+      ordinal: milestone.ordinal,
+      title: resolved.title,
+      has_quiz: milestone.quiz != null,
+      reference_count: resolved.references.length,
+      progress: progressFor(milestone.id),
+      quiz: milestone.quiz ? quizSummary(roadmap.id, milestone.id) : null,
+    };
+  });
 }
 
 function quizSummary(roadmapId: string, milestoneId: string): MilestoneQuizSummary {
@@ -476,20 +500,95 @@ export const handlers = [
 
     const { roadmap, milestone } = found;
     const index = roadmap.milestones.findIndex((item) => item.id === milestone.id);
+    const resolved = resolvedMilestone(milestone);
+    const owner = isOwned(roadmapId);
 
     return HttpResponse.json({
       id: milestone.id,
       roadmap_id: roadmap.id,
       roadmap_title: roadmap.title,
       ordinal: milestone.ordinal,
-      title: milestone.title,
-      body: milestone.body,
-      references: milestone.references,
+      title: resolved.title,
+      body: resolved.body,
+      references: resolved.references,
       has_quiz: milestone.quiz != null,
       progress: progressFor(milestone.id),
       previous_milestone_id: index > 0 ? roadmap.milestones[index - 1].id : null,
       next_milestone_id:
         index < roadmap.milestones.length - 1 ? roadmap.milestones[index + 1].id : null,
+      // No Draft row to revision on a pinned/Published view (ADR-0005).
+      revision: owner ? revisionFor(milestone.id) : 0,
+      is_owner: owner,
+    });
+  }),
+
+  /**
+   * Editor Mode. Owner only — a non-owner never gets the Agent's
+   * fork-on-write behaviour here (ADR-0006), just the same `not_found` a
+   * missing Milestone would give. Always a full replace, so all four fields
+   * are required, and `expected_revision` is checked exactly as the Agent's
+   * `update_milestone` tool checks it.
+   */
+  http.put(`${BASE}/roadmaps/:roadmapId/milestones/:milestoneId`, async ({ params, request }) => {
+    const denied = unauthenticated();
+    if (denied) return denied;
+    await think();
+
+    const roadmapId = String(params.roadmapId);
+    const milestoneId = String(params.milestoneId);
+    const found = studyMilestone(roadmapId, milestoneId);
+    if (!found || !isOwned(roadmapId)) {
+      return fail(404, "not_found", "That Milestone does not exist.");
+    }
+
+    const body = (await request.json().catch(() => ({}))) as Partial<MilestoneEditInput>;
+    const title = typeof body.title === "string" ? body.title.trim() : "";
+    const bodyText = typeof body.body === "string" ? body.body : "";
+    const references = Array.isArray(body.references) ? body.references : [];
+    const expectedRevision = body.expected_revision;
+
+    if (!title) return fail(400, "validation_failed", "A Milestone needs a title.");
+    if (references.length === 0) {
+      return fail(
+        400,
+        "validation_failed",
+        "Every Milestone must cite at least one Reference — the anti-hallucination rule.",
+      );
+    }
+    if (typeof expectedRevision !== "number") {
+      return fail(400, "bad_request", "`expected_revision` is required.");
+    }
+
+    const currentRevision = revisionFor(milestoneId);
+    if (expectedRevision !== currentRevision) {
+      return fail(
+        409,
+        "conflict",
+        "expected_revision does not match the Milestone's current revision — call get_milestone again and retry the edit against the latest revision.",
+      );
+    }
+
+    applyMilestoneEdit(milestoneId, { title, body: bodyText, references });
+
+    const { roadmap, milestone } = found;
+    const index = roadmap.milestones.findIndex((item) => item.id === milestone.id);
+    const resolved = resolvedMilestone(milestone);
+
+    return HttpResponse.json({
+      id: milestone.id,
+      roadmap_id: roadmap.id,
+      roadmap_title: roadmap.title,
+      ordinal: milestone.ordinal,
+      title: resolved.title,
+      body: resolved.body,
+      references: resolved.references,
+      has_quiz: milestone.quiz != null,
+      progress: progressFor(milestone.id),
+      previous_milestone_id: index > 0 ? roadmap.milestones[index - 1].id : null,
+      next_milestone_id:
+        index < roadmap.milestones.length - 1 ? roadmap.milestones[index + 1].id : null,
+      revision: revisionFor(milestoneId),
+      is_owner: true,
     });
   }),
 

@@ -147,6 +147,13 @@ type MilestoneDetail struct {
 	// navigation hints and never a gate.
 	PreviousMilestoneID *string `json:"previous_milestone_id"`
 	NextMilestoneID     *string `json:"next_milestone_id"`
+	// Revision is 0 on a pinned/Published view — a Published Milestone has no
+	// Revision at all (ADR-0005: a Revision only exists on the Draft).
+	Revision int `json:"revision"`
+	// IsOwner is what the frontend gates Editor Mode's toggle on — see
+	// ADR-0006. False on a pinned/Published view, even one the caller
+	// eventually forks by editing.
+	IsOwner bool `json:"is_owner"`
 }
 
 // AttemptSummary is one line of GET .../attempts, which returns counts only.

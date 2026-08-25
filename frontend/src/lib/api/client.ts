@@ -24,6 +24,7 @@ import type {
   EnrollmentResetResponse,
   Learner,
   MilestoneDetail,
+  MilestoneEditInput,
   MilestoneProgress,
   MilestoneProgressInput,
   MarkedAttempt,
@@ -162,6 +163,16 @@ export const api = {
     request<MilestoneDetail>(
       `/roadmaps/${encode(roadmapId)}/milestones/${encode(milestoneId)}`,
       { signal },
+    ),
+
+  /**
+   * `PUT /api/roadmaps/{id}/milestones/{mid}` — Editor Mode. Owner only; 409
+   * on a stale `expected_revision`.
+   */
+  updateMilestone: (roadmapId: Uuid, milestoneId: Uuid, input: MilestoneEditInput) =>
+    request<MilestoneDetail>(
+      `/roadmaps/${encode(roadmapId)}/milestones/${encode(milestoneId)}`,
+      { method: "PUT", body: input },
     ),
 
   /** `PUT /api/roadmaps/{id}/milestones/{mid}/progress` */

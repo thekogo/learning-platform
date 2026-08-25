@@ -47,6 +47,14 @@ the moment a Fork creates a fresh row. See
 [ADR-0005](./docs/adr/0005-optimistic-revision-alongside-pessimistic-locking.md).
 _Avoid_: Version (reserved for Published Version), content hash, etag
 
+**Editor Mode**:
+The Learner directly authoring a Milestone's title, body, and references from the web UI,
+in place of their Agent. Owner-only: available only on a Milestone in a Roadmap the Learner
+owns, never on one they only hold through a pinned Enrollment. Writes through the same
+Revision as the Agent's tools, so a stale edit from either side is rejected the same way. See
+[ADR-0006](./docs/adr/0006-editor-mode-owner-only-direct-authoring.md).
+_Avoid_: Manual edit, direct edit
+
 ### Sharing
 
 **Draft**:

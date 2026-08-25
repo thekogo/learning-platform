@@ -309,6 +309,34 @@ export interface MilestoneDetail {
   /** Neighbours, so the reader can move without going back to the Roadmap. */
   previous_milestone_id: Uuid | null;
   next_milestone_id: Uuid | null;
+  /**
+   * Checked by `PUT .../milestones/{mid}` as `expected_revision`, so a stale
+   * Editor Mode edit is rejected (409) instead of silently overwriting a
+   * newer one. 0 on a pinned/Published view — there is no Draft row to
+   * revision there (ADR-0005).
+   */
+  revision: number;
+  /**
+   * Whether this Learner owns the Roadmap this Milestone belongs to. Gates
+   * the Editor Mode toggle: only an owner may write `title`/`body`/
+   * `references` directly (ADR-0006). False on a pinned Enrollment.
+   */
+  is_owner: boolean;
+}
+
+/**
+ * The body of `PUT /api/roadmaps/{id}/milestones/{mid}` — Editor Mode.
+ *
+ * Always a full replace, never a partial one, so all four fields are
+ * required every time. `expected_revision` is the `revision` the Learner
+ * started editing from; a mismatch means the Milestone changed underneath
+ * them and the backend answers 409 rather than silently overwriting it.
+ */
+export interface MilestoneEditInput {
+  title: string;
+  body: string;
+  references: { url: string; title: string }[];
+  expected_revision: number;
 }
 
 /* --------------------------------------------------------------------- quiz */

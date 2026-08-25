@@ -15,6 +15,7 @@ import type {
   Learner,
   MarkedAttempt,
   MilestoneDetail,
+  MilestoneEditInput,
   MilestoneProgress,
   MilestoneProgressInput,
   Enrollment,
@@ -254,6 +255,24 @@ export function useSaveMilestoneProgress(roadmapId: Uuid, milestoneId: Uuid) {
       );
       void queryClient.invalidateQueries({ queryKey: queryKeys.roadmap(roadmapId) });
       void queryClient.invalidateQueries({ queryKey: queryKeys.roadmaps() });
+    },
+  });
+}
+
+/**
+ * Editor Mode's save. The server's response is the fresh `MilestoneDetail` —
+ * new `revision` included — and it is written straight into the `useMilestone`
+ * cache rather than merely invalidated, the same "the server's own value is
+ * the one shown" rule `useSaveMilestoneProgress` follows above.
+ */
+export function useUpdateMilestone(roadmapId: Uuid, milestoneId: Uuid) {
+  const queryClient = useQueryClient();
+
+  return useMutation<MilestoneDetail, Error, MilestoneEditInput>({
+    mutationFn: (input) => api.updateMilestone(roadmapId, milestoneId, input),
+    onSuccess: (detail) => {
+      queryClient.setQueryData(queryKeys.milestone(roadmapId, milestoneId), detail);
+      void queryClient.invalidateQueries({ queryKey: queryKeys.roadmap(roadmapId) });
     },
   });
 }

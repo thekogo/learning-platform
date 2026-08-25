@@ -9,9 +9,11 @@ import type { Confidence, MilestoneStatus, Reference } from "@/lib/api/types";
 import { cx, plural } from "@/lib/format";
 import { ConfidencePicker } from "@/components/confidence";
 import { Markdown } from "@/components/markdown";
+import { MilestoneEditor, type MilestoneEditSeed } from "@/components/milestone/milestone-editor";
 import { routes } from "@/lib/routes";
 import {
   Badge,
+  Button,
   Card,
   EmptyState,
   ErrorState,
@@ -32,6 +34,27 @@ export function MilestoneReader({
     roadmapId,
     milestoneId,
   );
+  const [editSeed, setEditSeed] = useState<MilestoneEditSeed | null>(null);
+
+  /**
+   * Entering Editor Mode always starts from a fresh read, not whatever is
+   * already cached — the Milestone may have changed since this page loaded,
+   * and the `revision` seeding `expected_revision` has to be the current one.
+   */
+  async function startEditing() {
+    const result = await refetch();
+    const fresh = result.data;
+    if (!fresh) return;
+    setEditSeed({
+      title: fresh.title,
+      body: fresh.body,
+      references: fresh.references.map((reference) => ({
+        url: reference.url,
+        title: reference.title,
+      })),
+      revision: fresh.revision,
+    });
+  }
 
   if (isLoading) {
     return (
@@ -86,41 +109,92 @@ export function MilestoneReader({
       </nav>
 
       <header className="mb-8">
-        <div className="mb-2 flex flex-wrap items-center gap-3">
-          <span className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
-            Milestone {data.ordinal}
-          </span>
-          {data.progress.status === "done" ? <Badge tone="success">Done</Badge> : null}
+        <div className="mb-2 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-3">
+            <span className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
+              Milestone {data.ordinal}
+            </span>
+            {data.progress.status === "done" ? <Badge tone="success">Done</Badge> : null}
+          </div>
+          {data.is_owner ? (
+            <Button variant="secondary" onClick={() => void startEditing()} disabled={isFetching}>
+              Edit
+            </Button>
+          ) : null}
         </div>
         <h1 className="text-3xl font-semibold tracking-tight text-balance sm:text-4xl">
           {data.title}
         </h1>
       </header>
 
-      {data.body.trim() ? (
-        <Markdown>{data.body}</Markdown>
+      {editSeed ? (
+        <MilestoneEditor
+          roadmapId={roadmapId}
+          milestoneId={milestoneId}
+          initial={editSeed}
+          onCancel={() => setEditSeed(null)}
+          onSaved={() => setEditSeed(null)}
+        />
+      ) : (
+        <MilestoneBody
+          roadmapId={roadmapId}
+          milestoneId={milestoneId}
+          body={data.body}
+          references={data.references}
+          status={data.progress.status}
+          confidence={data.progress.confidence}
+          hasQuiz={data.has_quiz}
+          previousId={data.previous_milestone_id}
+          nextId={data.next_milestone_id}
+        />
+      )}
+    </article>
+  );
+}
+
+function MilestoneBody({
+  roadmapId,
+  milestoneId,
+  body,
+  references,
+  status,
+  confidence,
+  hasQuiz,
+  previousId,
+  nextId,
+}: {
+  roadmapId: string;
+  milestoneId: string;
+  body: string;
+  references: Reference[];
+  status: MilestoneStatus;
+  confidence: Confidence | null;
+  hasQuiz: boolean;
+  previousId: string | null;
+  nextId: string | null;
+}) {
+  return (
+    <>
+      {body.trim() ? (
+        <Markdown>{body}</Markdown>
       ) : (
         <p className="text-sm text-muted-foreground italic">
           This Milestone has no material yet. Ask your Agent to write it.
         </p>
       )}
 
-      <References references={data.references} />
+      <References references={references} />
 
       <ProgressPanel
         roadmapId={roadmapId}
         milestoneId={milestoneId}
-        status={data.progress.status}
-        confidence={data.progress.confidence}
-        hasQuiz={data.has_quiz}
+        status={status}
+        confidence={confidence}
+        hasQuiz={hasQuiz}
       />
 
-      <MilestoneNav
-        roadmapId={roadmapId}
-        previousId={data.previous_milestone_id}
-        nextId={data.next_milestone_id}
-      />
-    </article>
+      <MilestoneNav roadmapId={roadmapId} previousId={previousId} nextId={nextId} />
+    </>
   );
 }
 

@@ -109,6 +109,46 @@ func (a *API) getMilestone(c *gin.Context) {
 	c.JSON(http.StatusOK, detail)
 }
 
+// editMilestoneRequest is the body of PUT .../milestones/{mid} — Editor
+// Mode's one write. Unlike putProgress, nothing here needs to distinguish an
+// absent field from an explicit null, so an ordinary struct bind is enough.
+type editMilestoneRequest struct {
+	Title            string                  `json:"title"`
+	Body             string                  `json:"body"`
+	References       []domain.ReferenceInput `json:"references"`
+	ExpectedRevision *int                    `json:"expected_revision"`
+}
+
+// PUT /api/roadmaps/{id}/milestones/{mid}
+//
+// Editor Mode: the Learner replaces a Milestone's title, body, and
+// references directly, owner only — see ADR-0006. Always a full replace, so
+// every field is required, and expected_revision always revision-checks
+// (unlike the Agent tools, where it is optional).
+func (a *API) putMilestone(c *gin.Context) {
+	ids, ok := pathIDs(c, "id", "mid")
+	if !ok {
+		return
+	}
+	var body editMilestoneRequest
+	if err := c.ShouldBindJSON(&body); err != nil {
+		respondError(c, apierr.BadRequest(`Send {"title": "...", "body": "...", "references": [{"url": "...", "title": "..."}], "expected_revision": 3}.`))
+		return
+	}
+	if body.ExpectedRevision == nil {
+		respondError(c, apierr.BadRequest("`expected_revision` is required."))
+		return
+	}
+
+	detail, err := a.svc.EditMilestone(c.Request.Context(), caller(c).Learner.ID, ids[0], ids[1],
+		body.Title, body.Body, body.References, *body.ExpectedRevision)
+	if err != nil {
+		respondError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, detail)
+}
+
 // PUT /api/roadmaps/{id}/milestones/{mid}/progress
 //
 // `confidence` is decoded from the raw body rather than a struct so that an

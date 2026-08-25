@@ -24,6 +24,11 @@ export class ApiError extends Error {
     return this.status === 404;
   }
 
+  /** A stale `expected_revision` — Editor Mode's save must reload, not retry blindly. */
+  get isConflict(): boolean {
+    return this.status === 409;
+  }
+
   /** 5xx and network faults are worth retrying; 4xx is not. */
   get isRetryable(): boolean {
     return this.status === 0 || this.status >= 500;

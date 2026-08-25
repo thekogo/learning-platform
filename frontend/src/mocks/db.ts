@@ -13,6 +13,7 @@ import type {
   MilestoneProgress,
   MilestoneStatus,
   PublishedVersion,
+  Reference,
 } from "@/lib/api/types";
 import { MOCK_ROADMAPS } from "./content";
 
@@ -65,6 +66,18 @@ export interface MockState {
    * cannot say this, because the owner's own Roadmap also has one.
    */
   pinned_roadmap_ids: string[];
+  /**
+   * Editor Mode's revision counter, keyed by Milestone id — mirrors the
+   * Draft's `revision` column (ADR-0005). Starts at 1 the first time it is
+   * read; only ever bumped by a successful `PUT .../milestones/{mid}`.
+   */
+  milestone_revisions: Record<string, number>;
+  /**
+   * Editor Mode's overlay of `title`/`body`/`references` on top of the static
+   * fixture in `content.ts`, keyed by Milestone id. Absent means "unedited —
+   * read straight from the fixture".
+   */
+  milestone_edits: Record<string, { title: string; body: string; references: Reference[] }>;
 }
 
 function initialState(): MockState {
@@ -84,6 +97,8 @@ function initialState(): MockState {
     attempts: [],
     published: {},
     pinned_roadmap_ids: [],
+    milestone_revisions: {},
+    milestone_edits: {},
   };
 }
 
@@ -248,6 +263,49 @@ export function findAttempt(
   return attemptsFor(roadmapId, milestoneId).find(
     (attempt) => attempt.attempt_id === attemptId,
   );
+}
+
+/* ------------------------------------------------------------ editor mode */
+
+/** A Milestone starts at revision 1, exactly like a freshly created row. */
+export function revisionFor(milestoneId: string): number {
+  return db().milestone_revisions[milestoneId] ?? 1;
+}
+
+/** The Editor Mode overlay for one Milestone, or undefined if never edited. */
+export function milestoneEditFor(
+  milestoneId: string,
+): { title: string; body: string; references: Reference[] } | undefined {
+  return db().milestone_edits[milestoneId];
+}
+
+let editedReferenceCounter = 0;
+
+/**
+ * Applies a full-body Editor Mode replace and bumps the revision — the mock
+ * counterpart of the Agent's `UpdateMilestone` write path (ADR-0006), minus
+ * the fork-on-write an Agent's edit would trigger for a non-owner.
+ */
+export function applyMilestoneEdit(
+  milestoneId: string,
+  input: { title: string; body: string; references: { url: string; title: string }[] },
+): number {
+  const references: Reference[] = input.references.map((reference, index) => {
+    editedReferenceCounter += 1;
+    return {
+      id: `ref-edit-${milestoneId.slice(0, 8)}-${editedReferenceCounter}`,
+      ordinal: index + 1,
+      url: reference.url,
+      title: reference.title,
+    };
+  });
+
+  const nextRevision = revisionFor(milestoneId) + 1;
+  mutate((draft) => {
+    draft.milestone_edits[milestoneId] = { title: input.title, body: input.body, references };
+    draft.milestone_revisions[milestoneId] = nextRevision;
+  });
+  return nextRevision;
 }
 
 /* ------------------------------------------------------- demo transitions */

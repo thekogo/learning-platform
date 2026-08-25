@@ -111,6 +111,7 @@ func (a *API) Mount(r gin.IRouter) {
 	in.GET("/roadmaps/:id/shared", a.getSharedRoadmap)
 	in.POST("/roadmaps/:id/enroll", a.enrollInShared)
 	in.GET("/roadmaps/:id/milestones/:mid", a.getMilestone)
+	in.PUT("/roadmaps/:id/milestones/:mid", a.putMilestone)
 	in.PUT("/roadmaps/:id/milestones/:mid/progress", a.putProgress)
 	in.GET("/roadmaps/:id/milestones/:mid/quiz", a.getQuiz)
 	in.POST("/roadmaps/:id/milestones/:mid/quiz/attempts", a.postAttempt)

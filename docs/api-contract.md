@@ -207,7 +207,8 @@ both cases and does not try to interpret it.
 | `GET` | `/api/roadmaps` | The Learner's Roadmaps with progress summary |
 | `GET` | `/api/roadmaps/{id}` | One Roadmap with its Milestones (no bodies) |
 | `DELETE` | `/api/roadmaps/{id}` | Soft delete — sets `deleted_at` |
-| `GET` | `/api/roadmaps/{id}/milestones/{mid}` | Milestone with `body`, references, `has_quiz` |
+| `GET` | `/api/roadmaps/{id}/milestones/{mid}` | Milestone with `body`, references, `has_quiz`, `revision`, `is_owner` |
+| `PUT` | `/api/roadmaps/{id}/milestones/{mid}` | Editor Mode: replace `title`/`body`/`references`. Owner only. |
 | `PUT` | `/api/roadmaps/{id}/milestones/{mid}/progress` | `{status, confidence}` |
 | `GET` | `/api/roadmaps/{id}/milestones/{mid}/quiz` | Questions **without answer keys** |
 | `POST` | `/api/roadmaps/{id}/milestones/{mid}/quiz/attempts` | Submit and mark |
@@ -215,8 +216,30 @@ both cases and does not try to interpret it.
 | `GET` | `/api/roadmaps/{id}/milestones/{mid}/attempts/{aid}` | One past Attempt, per question |
 | `POST` | `/api/roadmaps/{id}/enrollment/reset` | Clear progress; Attempts survive |
 
-Content is authored by Agents only. The web app never creates or edits Roadmaps,
-Milestones, or Quizzes in Phase 1.
+Content is authored by Agents, or by the Learner directly through Editor Mode on a
+Milestone they own (see below). The web app never creates or edits Roadmaps or Quizzes —
+only a Milestone's `title`/`body`/`references`, and only the owner's Draft.
+
+### Editor Mode — the Learner writes a Milestone directly
+
+See [ADR-0006](./adr/0006-editor-mode-owner-only-direct-authoring.md) and the **Editor
+Mode** glossary entry in [CONTEXT.md](../CONTEXT.md).
+
+`PUT /api/roadmaps/{id}/milestones/{mid}` takes
+`{"title": "...", "body": "...", "references": [{"url": "...", "title": "..."}], "expected_revision": 3}`
+— all four required, since this is always a full replace, never a partial one. It returns
+the same shape as `GET .../milestones/{mid}`, refreshed.
+
+This reuses the Agent's `UpdateMilestone` write path exactly — same validation, same
+per-Milestone history snapshot, same `revision` bump — with one deliberate difference:
+`GET`/other Agent writes fork a Roadmap the caller doesn't own (Sharing, below); this
+endpoint never does. A Learner who is not the Draft's owner gets the same `not_found` a
+missing Milestone would, not a fork. `is_owner` on the `GET` response is what the frontend
+gates the Editor Mode toggle on.
+
+`expected_revision` mismatching the Milestone's current `revision` returns `409 conflict`
+— reload (a fresh `GET`) and retry. There is no merge: a stale edit is always rejected
+outright.
 
 ### Quiz delivery and marking
 
@@ -282,10 +305,16 @@ GET /api/roadmaps/{id}       -> { id, title, goal, owned, forked_from_roadmap_id
                                   milestones: MilestoneListItem[] }
 
 Reference { id, ordinal, url, title }
+// revision is 0 on a pinned/Published view (no Draft row to revision — see ADR-0005);
+// is_owner is false there too, and is what the frontend gates Editor Mode's toggle on.
 GET .../milestones/{mid}     -> { id, roadmap_id, roadmap_title, ordinal, title, body,
                                   references: Reference[], has_quiz,
                                   progress: MilestoneProgress,
-                                  previous_milestone_id?, next_milestone_id? }
+                                  previous_milestone_id?, next_milestone_id?,
+                                  revision, is_owner }
+// body: { title, body, references: {url, title}[], expected_revision }. Owner only —
+// see "Editor Mode" above. 409 conflict on a stale expected_revision.
+PUT .../milestones/{mid}     -> same shape as GET .../milestones/{mid}
 PUT .../progress             -> MilestoneProgress
 
 QuizChoice   { id, ordinal, body }                  // never is_correct

@@ -1,9 +1,13 @@
 import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { HttpResponse, http } from "msw";
 import { beforeEach, describe, expect, it } from "vitest";
 
 import { routes } from "@/lib/routes";
 import { MilestoneReader } from "./milestone-reader";
+import { MOCK_SHARED_ROADMAP } from "@/mocks/content";
+import { applyMilestoneEdit } from "@/mocks/db";
+import { server } from "@/test/setup";
 import {
   FIRST_MILESTONE,
   INDEXING_ROADMAP,
@@ -154,6 +158,135 @@ describe("Milestone reader", () => {
         "href",
         routes.roadmap(INDEXING_ROADMAP.id),
       );
+    });
+  });
+
+  describe("Editor Mode", () => {
+    it("offers Edit on a Milestone the Learner owns", async () => {
+      renderReader(FIRST_MILESTONE.id);
+      await screen.findByRole("heading", { name: FIRST_MILESTONE.title });
+      expect(screen.getByRole("button", { name: /^edit$/i })).toBeInTheDocument();
+    });
+
+    it("hides Edit on a Milestone the Learner does not own", async () => {
+      const sharedMilestone = MOCK_SHARED_ROADMAP.milestones[0];
+      renderWithProviders(
+        <MilestoneReader roadmapId={MOCK_SHARED_ROADMAP.id} milestoneId={sharedMilestone.id} />,
+      );
+      await screen.findByRole("heading", { name: sharedMilestone.title });
+      expect(screen.queryByRole("button", { name: /^edit$/i })).not.toBeInTheDocument();
+    });
+
+    it("lets the owner rewrite title, body and references, and shows the saved content back", async () => {
+      const user = userEvent.setup();
+      renderReader(FIRST_MILESTONE.id);
+      await screen.findByRole("heading", { name: FIRST_MILESTONE.title });
+
+      await user.click(screen.getByRole("button", { name: /^edit$/i }));
+
+      const titleInput = await screen.findByLabelText(/^title$/i);
+      await user.clear(titleInput);
+      await user.type(titleInput, "A rewritten title");
+
+      const bodyInput = screen.getByLabelText(/milestone body/i);
+      await user.clear(bodyInput);
+      await user.type(bodyInput, "A rewritten body.");
+
+      await user.click(screen.getByRole("button", { name: /^save$/i }));
+
+      expect(
+        await screen.findByRole("heading", { name: "A rewritten title" }),
+      ).toBeInTheDocument();
+      expect(screen.getByText("A rewritten body.")).toBeInTheDocument();
+      // Back in Reader mode: the form is gone.
+      expect(screen.queryByRole("button", { name: /^save$/i })).not.toBeInTheDocument();
+    });
+
+    it("disables Save once every Reference has been removed", async () => {
+      const user = userEvent.setup();
+      renderReader(FIRST_MILESTONE.id);
+      await screen.findByRole("heading", { name: FIRST_MILESTONE.title });
+
+      await user.click(screen.getByRole("button", { name: /^edit$/i }));
+      await screen.findByLabelText(/^title$/i);
+
+      const removeButtons = screen.getAllByRole("button", { name: /remove this reference/i });
+      for (const button of removeButtons) {
+        await user.click(button);
+      }
+
+      expect(screen.queryByRole("button", { name: /remove this reference/i })).not.toBeInTheDocument();
+      expect(screen.getByRole("button", { name: /^save$/i })).toBeDisabled();
+    });
+
+    it("discards the draft on Cancel, without calling the API", async () => {
+      let putCalled = false;
+      server.use(
+        http.put(
+          `/api/roadmaps/${INDEXING_ROADMAP.id}/milestones/${FIRST_MILESTONE.id}`,
+          () => {
+            putCalled = true;
+            return HttpResponse.json({}, { status: 500 });
+          },
+        ),
+      );
+
+      const user = userEvent.setup();
+      renderReader(FIRST_MILESTONE.id);
+      await screen.findByRole("heading", { name: FIRST_MILESTONE.title });
+
+      await user.click(screen.getByRole("button", { name: /^edit$/i }));
+      const titleInput = await screen.findByLabelText(/^title$/i);
+      await user.clear(titleInput);
+      await user.type(titleInput, "Never saved");
+
+      await user.click(screen.getByRole("button", { name: /^cancel$/i }));
+
+      expect(
+        await screen.findByRole("heading", { name: FIRST_MILESTONE.title }),
+      ).toBeInTheDocument();
+      expect(screen.queryByText("Never saved")).not.toBeInTheDocument();
+      expect(putCalled).toBe(false);
+    });
+
+    it("shows reload messaging on a 409 conflict, and Reload repopulates from the fresh read, discarding the draft", async () => {
+      const user = userEvent.setup();
+      renderReader(FIRST_MILESTONE.id);
+      await screen.findByRole("heading", { name: FIRST_MILESTONE.title });
+
+      await user.click(screen.getByRole("button", { name: /^edit$/i }));
+      const titleInput = await screen.findByLabelText(/^title$/i);
+
+      // Someone else's edit — an Agent's, say — lands while this form is open.
+      applyMilestoneEdit(FIRST_MILESTONE.id, {
+        title: "Rewritten elsewhere",
+        body: "Rewritten body from elsewhere.",
+        references: [{ url: "https://example.com/elsewhere", title: "Elsewhere" }],
+      });
+
+      await user.clear(titleInput);
+      await user.type(titleInput, "My unsent draft");
+      await user.click(screen.getByRole("button", { name: /^save$/i }));
+
+      expect(
+        await screen.findByText(/this milestone changed since you started editing/i),
+      ).toBeInTheDocument();
+      // Not the server's own Agent-phrased message.
+      expect(screen.queryByText(/expected_revision/i)).not.toBeInTheDocument();
+
+      await user.click(screen.getByRole("button", { name: /reload/i }));
+
+      await waitFor(() => expect(titleInput).toHaveValue("Rewritten elsewhere"));
+      expect(
+        screen.queryByText(/this milestone changed since you started editing/i),
+      ).not.toBeInTheDocument();
+      expect(screen.queryByDisplayValue("My unsent draft")).not.toBeInTheDocument();
+
+      // Still in edit mode, and a save now goes through against the fresh revision.
+      await user.click(screen.getByRole("button", { name: /^save$/i }));
+      expect(
+        await screen.findByRole("heading", { name: "Rewritten elsewhere" }),
+      ).toBeInTheDocument();
     });
   });
 });
