@@ -4,6 +4,7 @@ import { useState } from "react";
 
 import { isApiError, readableError } from "@/lib/api/errors";
 import { useMilestone, useUpdateMilestone } from "@/lib/api/hooks";
+import { WideMain } from "@/components/app-shell";
 import { Markdown } from "@/components/markdown";
 import { Button, Card } from "@/components/ui";
 
@@ -131,6 +132,8 @@ export function MilestoneEditor({
 
   return (
     <div className="space-y-6">
+      <WideMain />
+
       {conflict ? (
         <Card className="border-warning/30 bg-warning-soft px-5 py-4">
           <div
