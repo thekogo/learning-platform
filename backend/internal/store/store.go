@@ -41,11 +41,26 @@ func New(pool *pgxpool.Pool) *Store {
 }
 
 // Connect opens a pool against url and verifies it is reachable.
+//
+// DefaultQueryExecMode is forced to Exec rather than pgx's default
+// CacheStatement: Supabase's connection string routes through PgBouncer in
+// transaction-pooling mode, where a named prepared statement lives on
+// whichever Postgres backend PREPAREd it, but PgBouncer is free to hand a
+// pooled connection a *different* backend on its next transaction. A cached
+// statement name that pgx tries to reuse across two calls can therefore point
+// at a backend that never prepared it, surfacing as opaque errors like
+// "prepared statement ... does not exist" or "cached plan must not change
+// result type" — indistinguishable, at the call site, from the query being
+// wrong. Exec still uses the extended protocol (typed, injection-safe
+// parameters) but reparses an unnamed statement on every call instead of
+// naming and reusing one, which is exactly what a transaction-pooled
+// connection can rely on. See Supabase's pgx + PgBouncer guidance.
 func Connect(ctx context.Context, url string) (*pgxpool.Pool, error) {
 	cfg, err := pgxpool.ParseConfig(url)
 	if err != nil {
 		return nil, fmt.Errorf("parsing DATABASE_URL: %w", err)
 	}
+	cfg.ConnConfig.DefaultQueryExecMode = pgx.QueryExecModeExec
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
 		return nil, fmt.Errorf("connecting to Postgres: %w", err)
