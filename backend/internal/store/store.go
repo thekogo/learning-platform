@@ -42,7 +42,7 @@ func New(pool *pgxpool.Pool) *Store {
 
 // Connect opens a pool against url and verifies it is reachable.
 //
-// DefaultQueryExecMode is forced to Exec rather than pgx's default
+// DefaultQueryExecMode is forced to CacheDescribe rather than pgx's default
 // CacheStatement: Supabase's connection string routes through PgBouncer in
 // transaction-pooling mode, where a named prepared statement lives on
 // whichever Postgres backend PREPAREd it, but PgBouncer is free to hand a
@@ -51,16 +51,20 @@ func New(pool *pgxpool.Pool) *Store {
 // at a backend that never prepared it, surfacing as opaque errors like
 // "prepared statement ... does not exist" or "cached plan must not change
 // result type" — indistinguishable, at the call site, from the query being
-// wrong. Exec still uses the extended protocol (typed, injection-safe
-// parameters) but reparses an unnamed statement on every call instead of
-// naming and reusing one, which is exactly what a transaction-pooled
-// connection can rely on. See Supabase's pgx + PgBouncer guidance.
+// wrong. CacheDescribe never names or reuses a server-side statement (safe
+// under transaction pooling) but still Describes each new query text once, so
+// pgx still learns each parameter's real column type — unlike
+// QueryExecModeExec, which skips that round trip and has to guess a
+// parameter's wire type purely from its Go static type, silently mis-encoding
+// anything typed `[]byte` bound to a jsonb column instead of `json.RawMessage`
+// (store/milestone_history.go and RecordRejection both learned this the hard
+// way — see their comments). See Supabase's pgx + PgBouncer guidance.
 func Connect(ctx context.Context, url string) (*pgxpool.Pool, error) {
 	cfg, err := pgxpool.ParseConfig(url)
 	if err != nil {
 		return nil, fmt.Errorf("parsing DATABASE_URL: %w", err)
 	}
-	cfg.ConnConfig.DefaultQueryExecMode = pgx.QueryExecModeExec
+	cfg.ConnConfig.DefaultQueryExecMode = pgx.QueryExecModeCacheDescribe
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
 		return nil, fmt.Errorf("connecting to Postgres: %w", err)

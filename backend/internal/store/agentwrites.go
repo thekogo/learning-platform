@@ -56,11 +56,15 @@ func (s *Store) RecordRejection(ctx context.Context, learnerID, toolName, rule s
 	if err != nil {
 		payload = []byte(`{}`)
 	}
+	// json.RawMessage, not the bare []byte json.Marshal returns: pgx's type
+	// map only recognises the named type as JSON-compatible, see Connect's
+	// comment on DefaultQueryExecMode and PushMilestoneHistory.
+	detailJSON := json.RawMessage(payload)
 	const q = `
 insert into validation_rejections (learner_id, tool_name, rule, detail)
 values (nullif($1, '')::uuid, $2, $3, $4)`
 
-	if _, err := s.db.Exec(ctx, q, learnerID, toolName, rule, payload); err != nil {
+	if _, err := s.db.Exec(ctx, q, learnerID, toolName, rule, detailJSON); err != nil {
 		return fmt.Errorf("recording validation rejection: %w", err)
 	}
 	return nil
