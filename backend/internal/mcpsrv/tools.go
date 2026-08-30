@@ -183,7 +183,7 @@ func (s *Server) addTools(srv *mcp.Server, learnerID string) {
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, _ emptyInput) (*mcp.CallToolResult, roadmapList, error) {
 		items, err := s.svc.ListRoadmaps(ctx, learnerID)
 		if err != nil {
-			return nil, roadmapList{}, toolError(err)
+			return nil, roadmapList{}, s.toolError(ctx, service.ToolListRoadmaps, err)
 		}
 		if items == nil {
 			items = []service.RoadmapSummary{}
@@ -199,7 +199,7 @@ func (s *Server) addTools(srv *mcp.Server, learnerID string) {
 		out, err := s.svc.CreateRoadmap(ctx, learnerID, in.ClientRequestID, domain.RoadmapInput{
 			Title: in.Title, Goal: in.Goal, Milestones: in.Milestones,
 		})
-		return nil, out, toolError(err)
+		return nil, out, s.toolError(ctx, service.ToolCreateRoadmap, err)
 	})
 
 	mcp.AddTool(srv, &mcp.Tool{
@@ -208,7 +208,7 @@ func (s *Server) addTools(srv *mcp.Server, learnerID string) {
 		Description: descUpdateRoadmap,
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in updateRoadmapInput) (*mcp.CallToolResult, service.RoadmapWritten, error) {
 		out, err := s.svc.UpdateRoadmap(ctx, learnerID, in.ClientRequestID, in.RoadmapID, in.Title, in.Goal)
-		return nil, out, toolError(err)
+		return nil, out, s.toolError(ctx, service.ToolUpdateRoadmap, err)
 	})
 
 	mcp.AddTool(srv, &mcp.Tool{
@@ -217,7 +217,7 @@ func (s *Server) addTools(srv *mcp.Server, learnerID string) {
 		Description: descAddMilestone,
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in addMilestoneInput) (*mcp.CallToolResult, service.MilestoneWritten, error) {
 		out, err := s.svc.AddMilestone(ctx, learnerID, in.ClientRequestID, in.RoadmapID, in.Position, in.Milestone)
-		return nil, out, toolError(err)
+		return nil, out, s.toolError(ctx, service.ToolAddMilestone, err)
 	})
 
 	mcp.AddTool(srv, &mcp.Tool{
@@ -227,7 +227,7 @@ func (s *Server) addTools(srv *mcp.Server, learnerID string) {
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in updateMilestoneInput) (*mcp.CallToolResult, service.MilestoneWritten, error) {
 		out, err := s.svc.UpdateMilestone(ctx, learnerID, in.ClientRequestID, in.RoadmapID, in.MilestoneID,
 			in.Title, in.Body, in.References, in.References != nil, in.ExpectedRevision)
-		return nil, out, toolError(err)
+		return nil, out, s.toolError(ctx, service.ToolUpdateMilestone, err)
 	})
 
 	mcp.AddTool(srv, &mcp.Tool{
@@ -237,7 +237,7 @@ func (s *Server) addTools(srv *mcp.Server, learnerID string) {
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in milestoneRef) (*mcp.CallToolResult, service.AgentMilestoneDetail, error) {
 		out, err := s.svc.GetMilestoneForAgent(ctx, learnerID, in.RoadmapID, in.MilestoneID)
-		return nil, out, toolError(err)
+		return nil, out, s.toolError(ctx, service.ToolGetMilestone, err)
 	})
 
 	mcp.AddTool(srv, &mcp.Tool{
@@ -248,7 +248,7 @@ func (s *Server) addTools(srv *mcp.Server, learnerID string) {
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in getMilestonesInput) (*mcp.CallToolResult, milestoneDetailList, error) {
 		items, err := s.svc.GetMilestonesForAgent(ctx, learnerID, in.RoadmapID, in.MilestoneIDs)
 		if err != nil {
-			return nil, milestoneDetailList{}, toolError(err)
+			return nil, milestoneDetailList{}, s.toolError(ctx, service.ToolGetMilestones, err)
 		}
 		if items == nil {
 			items = []service.AgentMilestoneDetail{}
@@ -263,7 +263,7 @@ func (s *Server) addTools(srv *mcp.Server, learnerID string) {
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: boolPtr(true)},
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in deleteMilestoneInput) (*mcp.CallToolResult, service.MilestoneDeleted, error) {
 		out, err := s.svc.DeleteMilestone(ctx, learnerID, in.ClientRequestID, in.RoadmapID, in.MilestoneID)
-		return nil, out, toolError(err)
+		return nil, out, s.toolError(ctx, service.ToolDeleteMilestone, err)
 	})
 
 	mcp.AddTool(srv, &mcp.Tool{
@@ -272,7 +272,7 @@ func (s *Server) addTools(srv *mcp.Server, learnerID string) {
 		Description: descReorderMilestones,
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in reorderMilestonesInput) (*mcp.CallToolResult, service.MilestonesReordered, error) {
 		out, err := s.svc.ReorderMilestones(ctx, learnerID, in.ClientRequestID, in.RoadmapID, in.MilestoneIDs)
-		return nil, out, toolError(err)
+		return nil, out, s.toolError(ctx, service.ToolReorderMilestones, err)
 	})
 
 	mcp.AddTool(srv, &mcp.Tool{
@@ -282,7 +282,7 @@ func (s *Server) addTools(srv *mcp.Server, learnerID string) {
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in appendToMilestoneInput) (*mcp.CallToolResult, service.MilestoneWritten, error) {
 		out, err := s.svc.AppendToMilestone(ctx, learnerID, in.ClientRequestID, in.RoadmapID, in.MilestoneID,
 			in.Content, in.Position, in.AfterHeading, in.ExpectedRevision)
-		return nil, out, toolError(err)
+		return nil, out, s.toolError(ctx, service.ToolAppendToMilestone, err)
 	})
 
 	mcp.AddTool(srv, &mcp.Tool{
@@ -292,7 +292,7 @@ func (s *Server) addTools(srv *mcp.Server, learnerID string) {
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in patchMilestoneSectionInput) (*mcp.CallToolResult, service.MilestoneWritten, error) {
 		out, err := s.svc.PatchMilestoneSection(ctx, learnerID, in.ClientRequestID, in.RoadmapID, in.MilestoneID,
 			in.Heading, in.NewContent, in.Mode, in.ExpectedRevision)
-		return nil, out, toolError(err)
+		return nil, out, s.toolError(ctx, service.ToolPatchMilestoneSection, err)
 	})
 
 	mcp.AddTool(srv, &mcp.Tool{
@@ -303,7 +303,7 @@ func (s *Server) addTools(srv *mcp.Server, learnerID string) {
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in mergeMilestonesInput) (*mcp.CallToolResult, service.MilestoneWritten, error) {
 		out, err := s.svc.MergeMilestones(ctx, learnerID, in.ClientRequestID, in.RoadmapID, in.TargetMilestoneID,
 			in.SourceMilestoneIDs, in.MergeStrategy, in.QuizStrategy, in.DeleteSources)
-		return nil, out, toolError(err)
+		return nil, out, s.toolError(ctx, service.ToolMergeMilestones, err)
 	})
 
 	mcp.AddTool(srv, &mcp.Tool{
@@ -313,7 +313,7 @@ func (s *Server) addTools(srv *mcp.Server, learnerID string) {
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in milestoneRef) (*mcp.CallToolResult, service.AgentQuizView, error) {
 		out, err := s.svc.GetQuizForAgent(ctx, learnerID, in.RoadmapID, in.MilestoneID)
-		return nil, out, toolError(err)
+		return nil, out, s.toolError(ctx, service.ToolGetQuiz, err)
 	})
 
 	mcp.AddTool(srv, &mcp.Tool{
@@ -322,7 +322,7 @@ func (s *Server) addTools(srv *mcp.Server, learnerID string) {
 		Description: descAttachQuiz,
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in quizInput) (*mcp.CallToolResult, service.QuizWritten, error) {
 		out, err := s.svc.AttachQuiz(ctx, learnerID, in.ClientRequestID, in.RoadmapID, in.MilestoneID, in.Quiz)
-		return nil, out, toolError(err)
+		return nil, out, s.toolError(ctx, service.ToolAttachQuiz, err)
 	})
 
 	mcp.AddTool(srv, &mcp.Tool{
@@ -331,7 +331,7 @@ func (s *Server) addTools(srv *mcp.Server, learnerID string) {
 		Description: descUpdateQuiz,
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in quizInput) (*mcp.CallToolResult, service.QuizWritten, error) {
 		out, err := s.svc.UpdateQuiz(ctx, learnerID, in.ClientRequestID, in.RoadmapID, in.MilestoneID, in.Quiz)
-		return nil, out, toolError(err)
+		return nil, out, s.toolError(ctx, service.ToolUpdateQuiz, err)
 	})
 
 	mcp.AddTool(srv, &mcp.Tool{
@@ -341,7 +341,7 @@ func (s *Server) addTools(srv *mcp.Server, learnerID string) {
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in updateQuizQuestionInput) (*mcp.CallToolResult, service.QuizWritten, error) {
 		out, err := s.svc.UpdateQuizQuestion(ctx, learnerID, in.ClientRequestID, in.RoadmapID, in.MilestoneID,
 			in.QuestionID, in.Question, in.Delete, in.ExpectedQuizRevision)
-		return nil, out, toolError(err)
+		return nil, out, s.toolError(ctx, service.ToolUpdateQuizQuestion, err)
 	})
 
 	mcp.AddTool(srv, &mcp.Tool{
@@ -350,7 +350,7 @@ func (s *Server) addTools(srv *mcp.Server, learnerID string) {
 		Description: descPublishRoadmap,
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in publishRoadmapInput) (*mcp.CallToolResult, service.PublishedVersionWritten, error) {
 		out, err := s.svc.PublishRoadmap(ctx, learnerID, in.ClientRequestID, in.RoadmapID)
-		return nil, out, toolError(err)
+		return nil, out, s.toolError(ctx, service.ToolPublishRoadmap, err)
 	})
 
 	mcp.AddTool(srv, &mcp.Tool{
@@ -360,7 +360,7 @@ func (s *Server) addTools(srv *mcp.Server, learnerID string) {
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in roadmapRef) (*mcp.CallToolResult, service.ProgressReport, error) {
 		out, err := s.svc.GetProgress(ctx, learnerID, in.RoadmapID)
-		return nil, out, toolError(err)
+		return nil, out, s.toolError(ctx, service.ToolGetProgress, err)
 	})
 
 	mcp.AddTool(srv, &mcp.Tool{
@@ -370,7 +370,7 @@ func (s *Server) addTools(srv *mcp.Server, learnerID string) {
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in attemptDetailInput) (*mcp.CallToolResult, service.AttemptDetail, error) {
 		out, err := s.svc.GetAttemptDetail(ctx, learnerID, in.RoadmapID, in.MilestoneID, in.Limit)
-		return nil, out, toolError(err)
+		return nil, out, s.toolError(ctx, service.ToolGetAttemptDetail, err)
 	})
 
 	mcp.AddTool(srv, &mcp.Tool{
@@ -381,7 +381,7 @@ func (s *Server) addTools(srv *mcp.Server, learnerID string) {
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in searchContentInput) (*mcp.CallToolResult, searchHitList, error) {
 		hits, err := s.svc.SearchContent(ctx, learnerID, in.RoadmapID, in.Query)
 		if err != nil {
-			return nil, searchHitList{}, toolError(err)
+			return nil, searchHitList{}, s.toolError(ctx, service.ToolSearchContent, err)
 		}
 		if hits == nil {
 			hits = []service.SearchHit{}
@@ -397,7 +397,7 @@ func (s *Server) addTools(srv *mcp.Server, learnerID string) {
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in milestoneHistoryInput) (*mcp.CallToolResult, milestoneHistoryList, error) {
 		history, err := s.svc.GetMilestoneHistory(ctx, learnerID, in.RoadmapID, in.MilestoneID, in.Limit)
 		if err != nil {
-			return nil, milestoneHistoryList{}, toolError(err)
+			return nil, milestoneHistoryList{}, s.toolError(ctx, service.ToolGetMilestoneHistory, err)
 		}
 		if history == nil {
 			history = []service.MilestoneHistorySnapshot{}
@@ -412,7 +412,7 @@ func (s *Server) addTools(srv *mcp.Server, learnerID string) {
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in restoreMilestoneVersionInput) (*mcp.CallToolResult, service.MilestoneWritten, error) {
 		out, err := s.svc.RestoreMilestoneVersion(ctx, learnerID, in.ClientRequestID, in.RoadmapID, in.MilestoneID,
 			in.HistoryID, in.ExpectedRevision)
-		return nil, out, toolError(err)
+		return nil, out, s.toolError(ctx, service.ToolRestoreMilestoneVersion, err)
 	})
 }
 

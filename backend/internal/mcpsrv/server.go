@@ -8,6 +8,7 @@
 package mcpsrv
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -175,18 +176,22 @@ func writeMCPError(w http.ResponseWriter, e *apierr.Error, wwwAuthenticate strin
 //
 // Validation failures and missing rows come back as tool errors with their
 // message intact — the message is the whole point, it tells the Agent what to
-// change. Anything unexpected is flattened so internals do not leak.
-func toolError(err error) error {
+// change. Anything unexpected is flattened so internals do not leak — but is
+// logged first, with the tool name and the real error, or the flattening
+// makes the failure undiagnosable from the server side too.
+func (s *Server) toolError(ctx context.Context, tool string, err error) error {
 	if err == nil {
 		return nil
 	}
 	var e *apierr.Error
 	if errors.As(err, &e) {
 		if e.Status >= http.StatusInternalServerError {
+			s.log.ErrorContext(ctx, "tool call failed with an internal error", "tool", tool, "error", err)
 			return errors.New(e.Message)
 		}
 		return fmt.Errorf("%s: %s", e.Code, e.Message)
 	}
+	s.log.ErrorContext(ctx, "tool call failed with an unwrapped error", "tool", tool, "error", err)
 	return errors.New("the platform could not complete that call")
 }
 
